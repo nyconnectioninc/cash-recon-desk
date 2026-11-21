@@ -92,6 +92,7 @@ function runDaily() {
     if (hour < 6 || hour >= endHour) return;                  // quiet outside the 6 AM – RUN_END_HOUR window
 
     try { ensureHealthTrigger_(); } catch (e) { logRun('Health trigger: ' + e.message); }
+    try { ensureRelayCheckTrigger_(); } catch (e) { logRun('Relay-check trigger: ' + e.message); }
     // Config SEND_TO_DMS_NOW = yyyy-MM-dd → send that day's recon to the live list once (DMs only, no SM emails), even in TEST_MODE
     var dmRaw = String(cfg.SEND_TO_DMS_NOW || '').trim(), dmDay = /^\d{4}-\d{2}-\d{2}/.test(dmRaw) ? dmRaw.slice(0, 10)
       : (dmRaw && !isNaN(new Date(dmRaw)) ? Utilities.formatDate(new Date(dmRaw), tz, 'yyyy-MM-dd') : ''), p0 = PropertiesService.getScriptProperties();
@@ -605,6 +606,8 @@ function healthCheck() {
   var slow = JSON.parse(p.getProperty('engine_secs') || '[]').filter(function (x) { return x[0] >= since && x[1] > 240; });
   if (slow.length) issues.push(slow.length + ' engine run(s) took over 4 minutes (longest ' + Math.max.apply(null, slow.map(function (x) { return x[1]; })) +
     ' s). Close to the 6-minute limit: consider lowering RECHECK_DAYS.');
+  var fbs = JSON.parse(p.getProperty('relay_fallbacks') || '[]').filter(function (t) { return t >= since; });
+  if (fbs.length) issues.push(fbs.length + ' email(s) in the last 24 h did not arrive through the Outlook relay (Zapier) and were re-sent via Gmail.');
   var busy = JSON.parse(p.getProperty('busy_log') || '[]').filter(function (t) { return t >= since; }), perHour = {};
   busy.forEach(function (t) { var h = Utilities.formatDate(new Date(t), tz, 'h a'); perHour[h] = (perHour[h] || 0) + 1; });
   var bad = Object.keys(perHour).filter(function (h) { return perHour[h] > 3; });
@@ -1330,16 +1333,56 @@ function sendMail_(o) {
   var relay = mailRelay_();
   if (relay) {
     try {
+      // Delivery check: BCC the recon Gmail with a hidden token; verifyRelayDeliveries() confirms it arrived or resends via Gmail.
+      var me = Session.getEffectiveUser().getEmail(), tok = 'crid' + Utilities.getUuid().replace(/-/g, '').slice(0, 20);
+      var html = o.htmlBody ? o.htmlBody + '<div style="display:none;font-size:1px;color:#ffffff;max-height:0;overflow:hidden">' + tok + '</div>' : null;
       var res = UrlFetchApp.fetch(relay.url, { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-        payload: JSON.stringify({ secret: relay.secret, to: o.to, cc: o.cc || '', bcc: o.bcc || '', reply_to: o.replyTo || '',
-          subject: o.subject, html: o.htmlBody || null, text: o.htmlBody ? null : (o.body || '') }) });
+        payload: JSON.stringify({ secret: relay.secret, to: o.to, cc: o.cc || '', bcc: [o.bcc, me].filter(String).join(','), reply_to: o.replyTo || '',
+          subject: o.subject, html: html, text: html ? null : (o.body || '') + '\n\n[' + tok + ']' }) });
       var code = res.getResponseCode();
-      if (code >= 200 && code < 300) return 'outlook';
+      if (code >= 200 && code < 300) { trackRelay_(tok, o); return 'outlook'; }
       logRun('Outlook relay HTTP ' + code + ' — sending via Gmail instead: ' + String(res.getContentText()).slice(0, 300));
     } catch (e) { logRun('Outlook relay error — sending via Gmail instead: ' + e.message); }
   }
   MailApp.sendEmail(o);
   return 'gmail';
+}
+var RELAY_GRACE_MIN = 10;   // minutes the Outlook relay gets before the Gmail fallback kicks in
+function trackRelay_(tok, o) {
+  try { CacheService.getScriptCache().put('rl_' + tok, JSON.stringify(o), 21600); } catch (e) { /* too large to cache: still verified, not auto-resent */ }
+  PropertiesService.getScriptProperties().setProperty('rp_' + tok, JSON.stringify([Date.now(), String(o.subject || '').slice(0, 150)]));
+}
+/** Every 10 min: confirm each Outlook-relay email reached the recon Gmail (BCC copy). Missing after RELAY_GRACE_MIN → resend via Gmail + alert. */
+function verifyRelayDeliveries() {
+  var p = PropertiesService.getScriptProperties(), all = p.getProperties(), cache = CacheService.getScriptCache(), now = Date.now();
+  var fell = [], lost = [], ok = 0;
+  Object.keys(all).filter(function (k) { return k.indexOf('rp_') === 0; }).forEach(function (k) {
+    var tok = k.slice(3), x = JSON.parse(all[k]), sentAt = x[0], subj = x[1];
+    var hit = GmailApp.search('"' + tok + '" newer_than:2d', 0, 1);
+    if (!hit.length) hit = GmailApp.search('from:operations.hub@nyconnectionli.com after:' + Math.floor(sentAt / 1000) +
+      ' subject:"' + subj.replace(/["]/g, '') + '"', 0, 1);
+    if (hit.length) { try { hit[0].moveToArchive(); } catch (e) {} p.deleteProperty(k); cache.remove('rl_' + tok); ok++; return; }
+    if (now - sentAt < RELAY_GRACE_MIN * 60000) return;   // still within the grace window
+    var raw = cache.get('rl_' + tok);
+    if (raw) { var o = JSON.parse(raw); MailApp.sendEmail(o); fell.push(subj + ' → ' + o.to); }
+    else lost.push(subj);
+    p.deleteProperty(k); cache.remove('rl_' + tok);
+  });
+  if (!fell.length && !lost.length) return;
+  var fb = JSON.parse(p.getProperty('relay_fallbacks') || '[]').filter(function (t) { return t > now - 7 * 864e5; });
+  fell.concat(lost).forEach(function () { fb.push(now); }); p.setProperty('relay_fallbacks', JSON.stringify(fb));
+  logRun('Outlook relay not delivered after ' + RELAY_GRACE_MIN + ' min: ' + fell.length + ' resent via Gmail' + (lost.length ? ', ' + lost.length + ' could not be resent' : ''));
+  MailApp.sendEmail({ to: adminEmail_(), subject: '⚠️ Outlook relay delayed — ' + fell.length + ' email(s) sent via Gmail instead',
+    body: 'These emails did not arrive through the Outlook relay (Zapier) within ' + RELAY_GRACE_MIN + ' minutes, so they were re-sent from Gmail:\n\n• ' +
+      (fell.join('\n• ') || '(none)') + (lost.length ? '\n\nCould NOT be re-sent automatically (too large to hold) — use Cash Recon → Send today\'s recon now if needed:\n• ' + lost.join('\n• ') : '') +
+      '\n\nIf Zapier catches up later, recipients may get a second copy. Nothing else to do unless this repeats.' });
+}
+function ensureRelayCheckTrigger_() {
+  var p = PropertiesService.getScriptProperties();
+  if (p.getProperty('relay_check_trigger') === '1') return;
+  if (!ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'verifyRelayDeliveries'; }))
+    ScriptApp.newTrigger('verifyRelayDeliveries').timeBased().everyMinutes(10).create();
+  p.setProperty('relay_check_trigger', '1');
 }
 /** One-time setup from the editor: paste the relay URL + secret, run once, then delete the values from this function. */
 function setMailRelay(url, secret) {
@@ -1347,6 +1390,8 @@ function setMailRelay(url, secret) {
   PropertiesService.getScriptProperties().setProperties({ MAIL_RELAY_URL: url, MAIL_RELAY_SECRET: secret });
   logRun('Outlook mail relay configured');
 }
+/** Manual: install the 10-minute delivery check right away. */
+function setupRelayCheck() { PropertiesService.getScriptProperties().deleteProperty('relay_check_trigger'); ensureRelayCheckTrigger_(); logRun('Relay delivery check installed'); }
 /** Sends a test through the relay to the admin. */
 function testMailRelay() {
   var via = sendMail_({ to: adminEmail_(), subject: 'Cash Recon — test email via ' + (mailRelay_() ? 'Outlook relay' : 'Gmail'),
