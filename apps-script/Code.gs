@@ -148,7 +148,7 @@ function runDaily() {
   } catch (e) {
     logRun('ERROR ' + e.message + '\n' + e.stack);
     // Google-side hiccups (Sheets/Drive timed out, server error) clear on the next 15-min run: email only if 3 runs in a row fail.
-    var transient = /Service \w+ (timed out|failed)|Server error|try again later|temporarily unavailable|Address unavailable/i.test(e.message);
+    var transient = /Service \w+ (timed out|failed)|Server error|try again later|temporarily unavailable|Address unavailable|Internal Error|Backend Error|Rate Limit|Service unavailable|Exceeded maximum execution|API call to \w+\.\w+\.\w+ failed/i.test(e.message);
     var p2 = PropertiesService.getScriptProperties(), n = transient ? (Number(p2.getProperty('transient_errs')) || 0) + 1 : 0;
     if (transient) p2.setProperty('transient_errs', String(n));
     if (!transient || n === 3) adminMail_( '❌ Cash Recon error' + (transient ? ' (3 runs in a row)' : ''), e.message + '\n\n' + e.stack);
