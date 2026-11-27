@@ -213,6 +213,16 @@ function ingestRQ() {
     var key = 'rq_' + f.getId() + '_' + f.getLastUpdated().getTime();
     if (props.getProperty(key)) continue;
     var rows = xlsxToValues_(f.getBlob(), f.getName());
+    if (rows.some(function (r) { return /No Results Found/i.test(r.join(' ')); })) {
+      // Closed day (e.g. Thanksgiving): RQ returns "No Results Found". Record the day as received with 0 cashouts.
+      replaceRowsByDate_(TABS.RQ, RQ_HEADERS, 0, m[1], []);
+      var cl = rqClosedDays_(); if (cl.indexOf(m[1]) < 0) cl.push(m[1]);
+      props.setProperty('rq_closed_days', JSON.stringify(cl.slice(-60)));
+      props.setProperty(key, '1');
+      props.setProperty('rq_recv_' + m[1], String(f.getDateCreated().getTime()));
+      logRun('RQ ' + f.getName() + ': No Results Found — 0 cashouts (stores closed)');
+      continue;
+    }
     var parsed = parseRQRows(rows, m[1], f.getName());
     var bad = rqFileProblem_(parsed, m[1]);
     if (bad) {                                   // wrong / partial file: keep yesterday's good data, tell the admin once
@@ -697,6 +707,7 @@ function sendAlert_(bizDate, opts) {
   var html = '<div style="font:14px Arial;color:#202124;max-width:820px">' +
     emailHeader_(day + ' · ' + matched + ' of ' + total + ' stores matched', times) +
     (test ? '<p style="background:#fff3cd;padding:8px">TEST MODE — this alert went to the admin only.</p>' : '') +
+    (rqClosedDays_().indexOf(bizDate) >= 0 ? '<p style="padding:8px 10px;background:#e8f0fe;border-left:3px solid #1a73e8"><b>RQ shows no cashouts for ' + day + ' (stores closed).</b> Any Brinks bags below were dropped that day; they will be matched to the surrounding days automatically.</p>' : '') +
     '<p><b>' + matched + ' of ' + total + '</b> stores matched for <b>' + day + '</b>. Bags dropped the next morning are counted for the prior day; late bags update this log automatically.</p>' +
     table('❌ Missing deposit', '#c5221f', groups['MISSING DEPOSIT']) +
     table('⚠️ Short', '#e37400', groups.SHORT) +
@@ -879,7 +890,8 @@ function dataSig_() {
   return ['RQ', 'BR'].map(function (k) { var sh = ss.getSheetByName(TABS[k]); return sh ? sh.getLastRow() : 0; }).join('|') +
     '|' + (PropertiesService.getScriptProperties().getProperty('brinks_report_dates') || '').length;
 }
-function rqDates_() { return readTab_(TABS.RQ).map(function (r) { return normDate_(r[0]); }).filter(function (d, i, a) { return a.indexOf(d) === i; }); }
+function rqClosedDays_() { return JSON.parse(PropertiesService.getScriptProperties().getProperty('rq_closed_days') || '[]'); }
+function rqDates_() { return readTab_(TABS.RQ).map(function (r) { return normDate_(r[0]); }).concat(rqClosedDays_()).filter(function (d, i, a) { return a.indexOf(d) === i; }); }
 function brinksReportDates_() { return JSON.parse(PropertiesService.getScriptProperties().getProperty('brinks_report_dates') || '[]'); }
 function addBrinksReportDate_(d, when) {
   var a = brinksReportDates_(), p = PropertiesService.getScriptProperties(); if (a.indexOf(d) < 0) a.push(d);
