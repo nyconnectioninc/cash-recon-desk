@@ -190,7 +190,7 @@ function desk2Safe_(me) {
   // one safe per Brinks Store ID (stores sharing an ID are shown together)
   var safes = {};
   Object.keys(sc.allowed).forEach(function (w) {
-    var s = sc.map.byWZ[w]; if (!s || !s.active) return;
+    var s = sc.map.byWZ[w]; if (!s || !s.active || s.noSafe) return;   // NO SAFE stores have no safe to track
     var id = s.brinksId || w, o = safes[id] = safes[id] || { id: id, stores: [], limit: 0 };
     o.stores.push({ wz: w, name: String(s.name), dm: s.dm });
     if (lim[w]) o.limit = Math.max(o.limit, lim[w]);

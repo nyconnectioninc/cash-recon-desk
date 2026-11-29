@@ -167,6 +167,7 @@ function deskScope_(me) {
       if (String(r[iSM]).toLowerCase().split(/[,;\s\/]+/).indexOf(me.email) >= 0) allowed[String(r[iW]).trim()] = 1;
     });
   }
+  if (me.role !== 'Admin') Object.keys(allowed).forEach(function (w) { if (map.byWZ[w] && map.byWZ[w].quiet) delete allowed[w]; });   // QUIET_STORES: Admin only
   return { map: map, allowed: allowed };
 }
 

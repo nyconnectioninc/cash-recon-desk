@@ -35,6 +35,7 @@ var DEFAULT_CFG = {
   MISSING_FILE_ALERT_HOUR: '11',     // after this hour, email admin if inputs still missing
   ALERT_SEND_HOUR: '12',             // daily recon email goes out at/after this hour (recon itself keeps refreshing from 6 AM)
   RUN_END_HOUR: '15',                // runDaily stops acting at this hour (checks every 15 min until then)
+  QUIET_STORES: '',                  // WZ #s reconciled but kept out of DM/SM emails and non-Admin dashboard views (admin gets them separately)
   MAIL_VIA: 'outlook'                // outlook = send recon emails from the work account via the Zapier relay (falls back to Gmail) · gmail = Gmail only
 };
 
@@ -520,6 +521,7 @@ function reconcileCore(bizDate, rqRows, brRows, map, opt) {
     else if (d === 0) st = r === 0 ? 'MATCH ($0 day)' : 'MATCH';
     else if (Math.abs(d) <= opt.tolerance) st = 'MATCH (coins)';   // within tolerance = reconciled, still reported
     else st = d < 0 ? 'SHORT' : 'OVER';
+    if (s.noSafe && (st === 'MISSING DEPOSIT' || st === 'SHORT')) addNote(w, 'No Brinks safe: cash must be carried to ' + (s.depositsAt || 'another store') + ' and dropped with "' + w + ' + date" in the comment');
     summary[st] = (summary[st] || 0) + 1;
     rows.push({ date: bizDate, wz: w, store: s.name, company: s.company, dm: s.dm, dmEmail: s.dmEmail, rq: r, brinks: b, diff: d,
       status: st, bags: (bagsBy[w] || []).length, notes: (notesBy[w] || []).filter(function (n, i, x) { return x.indexOf(n) === i; }).join(' | ') });
@@ -626,9 +628,29 @@ function healthCheck() {
   var pend = (typeof deskPending_ === 'function') ? deskPending_() : [];
   if (pend.length) issues.push(pend.length + ' adjustment(s) over $1,000 are waiting for your approval in the Cash Recon Desk: ' +
     pend.map(function (x) { return x.store + ' ' + x.date + ' ' + money_(x.adj) + ' (' + x.by + ')'; }).join('; '));
+  try { var ex = excludedCashStores_(7); if (ex.length) issues.push(ex.length + ' store(s) took cash in RQ in the last 7 days but are NOT in the recon (Store Map Active is not Y / NO SAFE): ' +
+    ex.join('; ') + '. If a store has no Brinks safe, set Active = NO SAFE (and Deposits At = the store whose safe it uses).'); } catch (e) { logRun('Excluded-store check: ' + e.message); }
   if (!issues.length) { logRun('Health check: all good'); return; }
   logRun('Health check: ' + issues.length + ' issue(s)');
   adminMail_( '🩺 Cash Recon health: ' + issues.length + ' issue(s)', issues.map(function (x) { return '• ' + x; }).join('\n\n'));
+}
+/** Stores with RQ cash deposits in the last N days that the recon skips (Active not Y / NO SAFE). Returns "WZ#### Name ($total)" strings. */
+function excludedCashStores_(days) {
+  var map = loadStoreMap_(), since = addDays_(Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd'), -(days || 7)), tot = {};
+  readTab_(TABS.RQ).forEach(function (r) {
+    var w = String(r[1] || '').trim(), amt = Number(r[6]) || 0;
+    if (!w || amt <= 0 || normDate_(r[0]) < since) return;
+    var s = map.byWZ[w]; if (s && s.active) return;
+    tot[w] = (tot[w] || 0) + amt;
+  });
+  return Object.keys(tot).sort(function (a, b) { return tot[b] - tot[a]; })
+    .map(function (w) { return w + ' ' + ((map.byWZ[w] || {}).name || '(not on Store Map)') + ' (' + money_(round2_(tot[w])) + ')'; });
+}
+/** Manual: list stores taking cash that the recon skips (last N days, default 30). */
+function excludedStoresReport(days) {
+  var ex = excludedCashStores_(days || 30);
+  logRun('Excluded stores with RQ cash: ' + (ex.join('; ') || 'none'));
+  return ex;
 }
 function engineEnd_() {
   var p = PropertiesService.getScriptProperties(), t0 = Number(p.getProperty('engine_started')) || Date.now();
@@ -675,6 +697,12 @@ function sendAlert_(bizDate, opts) {
   opts = opts || {};
   var cfg = getCfg_(), test = isTest_(cfg) && !opts.forceLive;
   var log = readTab_(TABS.LOG).filter(function (r) { return normDate_(r[0]) === bizDate; });
+  // Quiet stores never go in the DM email; the admin gets them separately.
+  var quiet = quietStores_(), quietRows = [];
+  if (!test && !opts.to) {
+    log = log.filter(function (r) { if (quiet[String(r[1]).toUpperCase()]) { quietRows.push(r); return false; } return true; });
+    try { if (quietRows.length) sendQuietAlert_(bizDate, quietRows, cfg); } catch (e) { logRun('Quiet-store alert failed: ' + e); }
+  }
   var groups = { 'MISSING DEPOSIT': [], 'SHORT': [], 'OVER': [], 'BRINKS ONLY': [], 'MINOR': [], 'NETTED': [] };
   var matched = 0, total = 0;
   log.forEach(function (r) {
@@ -729,6 +757,24 @@ function sendAlert_(bizDate, opts) {
   try { sendStoreAlerts_(bizDate, log, cfg, day, money); } catch (e) { logRun('Store-manager alerts failed: ' + e); }
 }
 
+/** Admin-only email for QUIET_STORES: their recon line for the day, open or not. */
+function sendQuietAlert_(bizDate, rows, cfg) {
+  var day = Utilities.formatDate(new Date(bizDate + 'T12:00:00'), Session.getScriptTimeZone(), 'EEE M/d');
+  var money = function (n) { return (n < 0 ? '-$' : '$') + Math.abs(Number(n)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+  var open = rows.filter(function (r) { var fs = String(r[16] || r[8]); return !/RESOLVED|^MATCH|NO ACTIVITY|coins/.test(fs); });
+  var html = '<div style="font:14px Arial;color:#202124;max-width:820px">' + emailHeader_('🔒 Quiet watch · ' + day, reportTimes_(bizDate)) +
+    '<p>Stores on <b>QUIET_STORES</b> are left out of the DM and store emails. Only you get this.</p>' +
+    '<table cellpadding="6" style="border-collapse:collapse;font:13px Arial"><tr style="background:#f1f3f4"><th align="left">Store</th><th align="left">Status</th>' +
+    '<th align="right">RQ</th><th align="right">Brinks</th><th align="right">Diff</th><th align="left">Notes</th></tr>' +
+    rows.map(function (r) {
+      return '<tr style="border-top:1px solid #e0e0e0"><td>' + r[2] + ' <span style="color:#888">' + r[1] + '</span></td><td><b>' + String(r[16] || r[8]) +
+        '</b></td><td align="right">' + money(r[5]) + '</td><td align="right">' + money(r[6]) + '</td><td align="right"><b>' + money(r[15] !== '' && r[15] != null ? r[15] : r[7]) +
+        '</b></td><td style="color:#666">' + (r[10] || '') + '</td></tr>';
+    }).join('') + '</table></div>';
+  sendMail_({ to: adminEmail_(), subject: '🔒 Quiet watch ' + day + ' — ' + open.length + ' open of ' + rows.length, htmlBody: html });
+  logRun('Quiet-store alert for ' + bizDate + ': ' + rows.length + ' store(s), ' + open.length + ' open');
+}
+
 // ───────────────────────── STORE-MANAGER ALERTS ─────────────────────────
 /** One email per store, to that store's SM (cc its DM). Only their own store.
  *  SM_ALERTS: issues (default) = stores with an open problem · all = every store with activity · off.
@@ -744,6 +790,7 @@ function sendStoreAlerts_(bizDate, log, cfg, day, money, only, previewTo) {
   var mode = String(cfg.SM_ALERTS || 'issues').trim().toLowerCase();
   if (mode === 'off') return;
   var map = loadStoreMap_(), test = isTest_(cfg), out = [], noSM = [], times = reportTimes_(bizDate);
+  log = log.filter(function (r) { return !(map.byWZ[r[1]] || {}).quiet; });   // quiet stores: admin only
   log.forEach(function (r) {
     var fs = String(r[16] || r[8]), base = fs.replace(/ \(adj\)$/, '');
     if (/NO ACTIVITY/.test(base)) return;
@@ -820,7 +867,8 @@ function setupTabs() {
     RUN_END_HOUR: 'Hour the 15-min checks stop for the day (24h clock)',
     MAIL_VIA: 'outlook = recon emails go out from the work Outlook account (via Zapier, falls back to Gmail) · gmail = Gmail only',
     ACH_QUERY: 'Gmail search for the Brinks ACH report (backup for safe drops missing from Device Activity)',
-    ACH_FOLDER_PATH: 'Drive folder for manual ACH report exports (loaded automatically)'
+    ACH_FOLDER_PATH: 'Drive folder for manual ACH report exports (loaded automatically)',
+    QUIET_STORES: 'WZ #s (comma-separated) reconciled quietly: left out of DM/store emails and hidden from non-Admin dashboard users; the admin gets a separate daily email'
   };
   Object.keys(DEFAULT_CFG).forEach(function (k) { if (have.indexOf(k) < 0) cfgSh.appendRow([k, DEFAULT_CFG[k], help[k] || '']); });
   sheet_(TABS.RQ, RQ_HEADERS); sheet_(TABS.BR, BR_HEADERS); sheet_(TABS.LOG, LOG_HEADERS); sheet_(TABS.RUN, ['Time', 'Message']);
@@ -861,18 +909,30 @@ function loadStoreMap_() {
       iL = c('Brinks Location Name'), iW = c('WZ Store ID'), iLN = c('Brinks ID'), iDA = c('Deposits At'),
       iSM = c('Store Manager'), iSE = c('SM Email');
   var byWZ = {}, byBrinksId = {}, byLocNum = {}, redirect = {};
+  var quiet = quietStores_();
   rows.slice(1).forEach(function (r) {
     var w = String(r[iW]).trim(); if (!w) return;
-    byWZ[w] = { name: r[iN], company: r[iCo], dm: String(r[iDM]).trim(), dmEmail: String(r[iDE]).trim(), active: String(r[iA]).trim().toUpperCase() === 'Y',
+    // Active: Y = live · NO SAFE = live, store has no Brinks safe (cash is carried to another store) · anything else = pending, skipped
+    var act = String(r[iA]).trim().toUpperCase(), noSafe = act === 'NO SAFE';
+    var da = iDA >= 0 ? String(r[iDA]).trim().toUpperCase() : '';   // store whose cash is dropped in another store's safe
+    byWZ[w] = { name: r[iN], company: r[iCo], dm: String(r[iDM]).trim(), dmEmail: String(r[iDE]).trim(), active: act === 'Y' || noSafe,
+      noSafe: noSafe, depositsAt: da && da !== w.toUpperCase() ? da : '', quiet: !!quiet[w.toUpperCase()],
       brinksId: String(r[iB]).trim(), location: String(r[iL]).trim(),
       sm: iSM >= 0 ? String(r[iSM]).trim() : '', smEmail: iSE >= 0 ? String(r[iSE]).trim() : '' };
     if (byWZ[w].brinksId) (byBrinksId[byWZ[w].brinksId] = byBrinksId[byWZ[w].brinksId] || []).push(w);
     var ln = iLN >= 0 ? String(r[iLN]).trim() : '';
     if (/^\d+$/.test(ln)) byLocNum[ln] = w;
-    var da = iDA >= 0 ? String(r[iDA]).trim().toUpperCase() : '';   // store whose cash is dropped in another store's safe
-    if (da && da !== w.toUpperCase() && String(r[iA]).trim().toUpperCase() === 'Y') (redirect[da] = redirect[da] || []).push(w);
+    if (byWZ[w].depositsAt && byWZ[w].active) (redirect[da] = redirect[da] || []).push(w);
   });
   return { byWZ: byWZ, byBrinksId: byBrinksId, byLocNum: byLocNum, redirect: redirect };
+}
+
+/** Config QUIET_STORES (comma-separated WZ #s): still reconciled and logged, but left out of the DM / store-manager emails
+ *  and hidden from non-Admin dashboard users. The admin gets their open items in a separate email. For quiet monitoring. */
+function quietStores_() {
+  var q = {};
+  String(getCfg_().QUIET_STORES || '').toUpperCase().split(/[,;\s]+/).forEach(function (w) { if (w) q[w] = 1; });
+  return q;
 }
 
 function replaceRowsByDate_(tab, headers, dateCol, date, newRows) {
