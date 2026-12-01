@@ -189,8 +189,9 @@ function deskBootstrap_(me) {
   var sc = deskScope_(me), rows = deskLogRows_().map(deskRow_).filter(function (r) { return sc.allowed[r.wz]; });
   var byDate = {};
   rows.forEach(function (r) {
-    var d = byDate[r.date] = byDate[r.date] || { date: r.date, total: 0, matched: 0, open: 0, missing: 0, short: 0, over: 0, brinksOnly: 0, openAmt: 0 };
+    var d = byDate[r.date] = byDate[r.date] || { date: r.date, total: 0, matched: 0, open: 0, missing: 0, short: 0, over: 0, brinksOnly: 0, openAmt: 0, noSafe: 0, noSafeAmt: 0 };
     if (r.status === 'NO ACTIVITY') return;
+    if (r.status === 'NO SAFE') { d.noSafe++; d.noSafeAmt = round2_(d.noSafeAmt + r.rq); return; }
     d.total++;
     if (!deskIsOpen_(r)) { d.matched++; return; }
     d.open++; d.openAmt += Math.abs(r.finalDiff);

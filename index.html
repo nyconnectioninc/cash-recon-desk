@@ -128,6 +128,7 @@ h3{font-size:15px;margin:0;font-weight:650}
 .p-minor{background:var(--fill);color:var(--muted)}
 .p-ok{background:color-mix(in srgb,var(--green) 18%,transparent);color:var(--green)}
 .p-none{background:none;color:var(--faint)}
+.p-nosafe{background:color-mix(in srgb,var(--muted) 16%,transparent);color:var(--muted)}
 .adjdot{width:7px;height:7px;border-radius:50%;background:var(--accent);flex:none}
 .empty{padding:36px 16px;text-align:center;color:var(--muted)}
 .empty b{display:block;color:var(--fg);font-size:16px;margin-bottom:4px}
@@ -201,6 +202,9 @@ h3{font-size:15px;margin:0;font-weight:650}
   .pick{max-width:150px}
 }
 /* v2 */
+.tiles.t6{grid-template-columns:repeat(6,minmax(0,1fr))}
+@media (max-width:1100px){.tiles.t6{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:640px){.tiles.t6{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .tiles.t4{grid-template-columns:repeat(4,minmax(0,1fr))}
 @media (max-width:860px){.tiles.t4{grid-template-columns:repeat(2,minmax(0,1fr))}.tiles.t4 .tile:first-child{grid-column:auto}}
 .mtheme{display:none}
@@ -367,9 +371,10 @@ const STATUS = {
   "MATCH (coins)":{cls:"p-ok",label:"Match · coins",color:"var(--green)"},
   "MATCH":{cls:"p-ok",label:"Match",color:"var(--green)"},
   "MATCH ($0 day)":{cls:"p-ok",label:"$0 day",color:"var(--green)"},
-  "NO ACTIVITY":{cls:"p-none",label:"No activity",color:"var(--faint)"}
+  "NO ACTIVITY":{cls:"p-none",label:"No activity",color:"var(--faint)"},
+  "NO SAFE":{cls:"p-nosafe",label:"No safe · cashout",color:"var(--muted)"}
 };
-const FILTERS = [["open","Open"],["missing","Missing"],["short","Short"],["over","Over"],["bonly","Bag, no cashout"],["ok","Matched"],["all","All"]];
+const FILTERS = [["open","Open"],["missing","Missing"],["short","Short"],["over","Over"],["bonly","Bag, no cashout"],["ok","Matched"],["nosafe","No safe"],["all","All"]];
 const IC = {
   day:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
   open:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8v5M12 16.5v.5"/><path d="M10.3 3.9 2.5 17.5A2 2 0 0 0 4.2 20.5h15.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>',
@@ -605,7 +610,8 @@ function filterRows(rows){
     if(S.filter==="short"&&!(open&&b==="SHORT")) return false;
     if(S.filter==="over"&&!(open&&b==="OVER")) return false;
     if(S.filter==="bonly"&&!(open&&b==="BRINKS ONLY")) return false;
-    if(S.filter==="ok"&&(open||r.status==="NO ACTIVITY")) return false;
+    if(S.filter==="ok"&&(open||r.status==="NO ACTIVITY"||r.status==="NO SAFE")) return false;
+    if(S.filter==="nosafe"&&r.status!=="NO SAFE") return false;
     if(S.dm&&r.dm.trim()!==S.dm) return false;
     if(S.co&&r.company!==S.co) return false;
     if(q&&!(`${r.store} ${r.wz} ${r.dm} ${r.notes} ${r.note}`.toLowerCase().includes(q))) return false;
@@ -643,12 +649,13 @@ function viewDay(){
       <select class="datesel" id="dsel" aria-label="Pick a day">${b.days.map(d=>`<option value="${d.date}" ${d.date===S.date?"selected":""}>${dayLabel(d.date)}${d.open?` · ${d.open} open`:""}</option>`).join("")}</select>
       <button class="iconbtn" id="dnext" ${i<=0?"disabled":""} aria-label="Next day">${IC.next}</button></div></div>
   ${lockBar()}
-  <div class="tiles">
+  <div class="tiles${sum.noSafe?" t6":""}">
     ${tile("ok","Reconciled",`${sum.matched}<span class="muted" style="font-size:16px"> / ${sum.total}</span>`,`${Math.round(sum.matched/Math.max(1,sum.total)*100)}% of stores`,"var(--green)")}
     ${tile("missing","Missing deposit",sum.missing,data?money(amt("MISSING DEPOSIT")):"","var(--red)")}
     ${tile("short","Short",sum.short,data?money(amt("SHORT")):"","var(--orange)")}
     ${tile("over","Over",sum.over,data?money(amt("OVER")):"","var(--purple)")}
     ${tile("bonly","Bag, no cashout",sum.brinksOnly,data?money(amt("BRINKS ONLY")):"","var(--teal)")}
+    ${sum.noSafe?tile("nosafe","No safe · cashout",sum.noSafe,money(sum.noSafeAmt||0)+" cash on hand","var(--muted)"):""}
   </div>
   <div class="card trend"><div class="trend-h" style="align-items:center;flex-wrap:nowrap"><h3 style="min-width:0">Open items<span class="tsub"> · last ${Math.min(21,b.days.length)} days</span></h3>
     <span class="tcall"><span class="tcall-d">${dayLabel(S.date)}</span>${sum.open?`${sum.open} open · $${Math.round(sum.openAmt).toLocaleString("en-US")}`:"All matched"}</span></div>
@@ -1125,7 +1132,7 @@ function renderRequest(){
 /* ================= v3: To do · DM board · Heatmap ================= */
 const KIND={missing:["Missing","var(--red)",5],short:["Short","var(--orange)",4],over:["Over","var(--purple)",3],bonly:["No cashout","var(--teal)",2],late:["Late","var(--accent)",1],ok:["Matched","var(--green)",0],none:["—","var(--faint)",-1]};
 function kindOf(r){
-  if(!r||r.status==="NO ACTIVITY") return "none";
+  if(!r||r.status==="NO ACTIVITY"||r.status==="NO SAFE") return "none";
   const fs=String(r.finalStatus||r.status), ar=String(r.adjReason||"");
   if(/RESOLVED/.test(fs)) return (/late drop/.test(fs)||(/Combined deposit/.test(ar)&&!EXCUSED.some(e=>ar.includes(e))))?"late":"ok";
   return {"MISSING DEPOSIT":"missing","SHORT":"short","OVER":"over","BRINKS ONLY":"bonly"}[baseStatus(r)]||"ok";

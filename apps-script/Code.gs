@@ -507,14 +507,16 @@ function reconcileCore(bizDate, rqRows, brRows, map, opt) {
   bags.filter(function (b) { return b.cands.length === 0; }).forEach(function (b) { unmapped.push(b); });
 
   // 3. Rows for every active store (+ any store with activity)
-  var stores = Object.keys(map.byWZ).filter(function (w) { return map.byWZ[w].active || rqBy[w] !== undefined && brBy[w] !== undefined; });
+  var stores = Object.keys(map.byWZ).filter(function (w) { return map.byWZ[w].active || rqBy[w] !== undefined || brBy[w] !== undefined; });
   var rows = [], summary = {};
   stores.forEach(function (w) {
     var s = map.byWZ[w];
-    if (!s.active && !brBy[w]) return;           // pending stores: skip until Brinks is live
+    var noSafe = !s.active && !brBy[w];          // no live Brinks safe: still log RQ cashouts (info only, not an exception)
+    if (noSafe && rqBy[w] === undefined) return;
     var hasRQ = rqBy[w] !== undefined, r = round2_(rqBy[w] || 0), b = round2_(brBy[w] || 0), d = round2_(b - r);
     var st;
-    if (!hasRQ && !b) st = 'NO ACTIVITY';
+    if (noSafe) { st = 'NO SAFE'; d = 0; addNote(w, 'No active Brinks safe - cashout only'); }
+    else if (!hasRQ && !b) st = 'NO ACTIVITY';
     else if (!hasRQ) st = 'BRINKS ONLY';
     else if (r > 0 && b === 0) st = 'MISSING DEPOSIT';
     else if (d === 0) st = r === 0 ? 'MATCH ($0 day)' : 'MATCH';
@@ -681,7 +683,7 @@ function sendAlert_(bizDate, opts) {
     var st = String(r[16] || r[8]);
     if (/RESOLVED/.test(st)) { matched++; total++; if (/late drop/.test(st)) groups.NETTED.push(r); return; }
     var base = String(r[8]);
-    if (base === 'NO ACTIVITY') return;
+    if (base === 'NO ACTIVITY' || base === 'NO SAFE') return;
     total++;
     if (base === 'MINOR' || /coins/.test(base)) { matched++; groups.MINOR.push(r); }   // within tolerance: reconciled, listed for info
     else if (/^MATCH/.test(base)) matched++;
@@ -746,7 +748,7 @@ function sendStoreAlerts_(bizDate, log, cfg, day, money, only, previewTo) {
   var map = loadStoreMap_(), test = isTest_(cfg), out = [], noSM = [], times = reportTimes_(bizDate);
   log.forEach(function (r) {
     var fs = String(r[16] || r[8]), base = fs.replace(/ \(adj\)$/, '');
-    if (/NO ACTIVITY/.test(base)) return;
+    if (/NO ACTIVITY|NO SAFE/.test(base)) return;
     var open = !/RESOLVED/.test(fs) && !!SM_ACTION[base];
     if (!open && mode !== 'all') return;
     var s = map.byWZ[r[1]] || {};
