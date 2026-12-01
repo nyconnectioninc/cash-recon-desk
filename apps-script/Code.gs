@@ -1555,3 +1555,26 @@ function sendReconCopy() {
   if (!to) return logRun('SEND_COPY_TO is empty');
   sendAlert_(addDays_(Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd'), -1), { forceLive: true, skipStores: true, to: to });
 }
+
+/** One-off: add 'NO SAFE' rows (RQ cashout, no active Brinks safe) to past days without touching any existing row. */
+function backfillNoSafe() {
+  var from = '2026-11-01', tz = Session.getScriptTimeZone();
+  var to = addDays_(Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd'), -1);
+  var map = loadStoreMap_(), have = {}, rqBy = {};
+  readTab_(TABS.LOG).forEach(function (r) { have[normDate_(r[0]) + '|' + r[1]] = 1; });
+  readTab_(TABS.RQ).forEach(function (r) {
+    var d = normDate_(r[0]), w = String(r[1] || '');
+    if (!w || d < from || d > to || !map.byWZ[w] || map.byWZ[w].active || have[d + '|' + w]) return;
+    var k = d + '|' + w; rqBy[k] = (rqBy[k] || 0) + (Number(r[6]) || 0);
+  });
+  var byDate = {};
+  Object.keys(rqBy).forEach(function (k) {
+    var p = k.split('|'), s = map.byWZ[p[1]];
+    (byDate[p[0]] = byDate[p[0]] || []).push({ wz: p[1], store: s.name, company: s.company, dm: s.dm, rq: round2_(rqBy[k]), brinks: 0, diff: 0,
+      status: 'NO SAFE', bags: 0, notes: 'No active Brinks safe - cashout only' });
+  });
+  var n = 0;
+  Object.keys(byDate).sort().forEach(function (d) { upsertDailyLog_(d, byDate[d]); n += byDate[d].length; });
+  logRun('backfillNoSafe: ' + n + ' rows across ' + Object.keys(byDate).length + ' days');
+  Logger.log(n + ' rows across ' + Object.keys(byDate).length + ' days');
+}
