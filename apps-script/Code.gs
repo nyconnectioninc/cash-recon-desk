@@ -35,6 +35,7 @@ var DEFAULT_CFG = {
   MISSING_FILE_ALERT_HOUR: '11',     // after this hour, email admin if inputs still missing
   ALERT_SEND_HOUR: '12',             // daily recon email goes out at/after this hour (recon itself keeps refreshing from 6 AM)
   RUN_END_HOUR: '15',                // runDaily stops acting at this hour (checks every 15 min until then)
+  MONTHLY_REPORTS_TO: '',            // monthly sales + checks emails (comma-separated)
   MAIL_VIA: 'outlook'                // outlook = send recon emails from the work account via the Zapier relay (falls back to Gmail) · gmail = Gmail only
 };
 
@@ -1579,24 +1580,71 @@ function backfillNoSafe() {
   Logger.log(n + ' rows across ' + Object.keys(byDate).length + ' days');
 }
 
-/* ───── Monthly Sales Summary: the HTML + Excel are built from RQ "Sales By Invoice" and saved to Drive as
-   Monthly_Sales_Summary_YYYY-MM.html / .xlsx. These send the newest one. ───── */
-function sendMonthlySalesPreview() { sendMonthlySales_(true); }
-function sendMonthlySalesFinal() { sendMonthlySales_(false); }
-function sendMonthlyChecksPreview() { sendMonthlySales_(true, 'Monthly_Checks_Summary_', 'Monthly Checks Summary'); }
-function sendMonthlyChecksFinal() { sendMonthlySales_(false, 'Monthly_Checks_Summary_', 'Monthly Checks Summary'); }
-function sendMonthlySales_(preview, prefix, title) {
-  prefix = prefix || 'Monthly_Sales_Summary_'; title = title || 'Monthly Sales Summary';
-  var pick = null, it = DriveApp.searchFiles("title contains '" + prefix + "' and mimeType = 'text/html' and trashed = false");
-  while (it.hasNext()) { var f = it.next(), m = f.getName().match(new RegExp('^' + prefix + '(\\d{4}-\\d{2})\\.html$')); if (m && (!pick || m[1] > pick.ym)) pick = { ym: m[1], f: f }; }
-  if (!pick) throw new Error('No ' + prefix + 'YYYY-MM.html in Drive');
-  var att = [], xi = DriveApp.getFilesByName(prefix + pick.ym + '.xlsx');
-  if (xi.hasNext()) att.push(xi.next().getBlob());
-  var cfg = getCfg_(), to = preview ? (cfg.MONTHLY_SALES_PREVIEW_TO || 'jon.sanchez@nyconnectionli.com') : String(cfg.MONTHLY_SALES_TO || '').trim();
-  if (!to) throw new Error('Config MONTHLY_SALES_TO is blank');
-  var mon = Utilities.formatDate(new Date(pick.ym + '-15T12:00:00'), Session.getScriptTimeZone(), 'MMMM yyyy');
-  var subject = (preview ? '[PREVIEW] ' : '') + title + ' — ' + mon;
-  MailApp.sendEmail({ to: to, subject: subject, htmlBody: pick.f.getBlob().getDataAsString('UTF-8'), attachments: att, name: 'NY Connection Reports' });
-  logRun(title + (preview ? ' preview' : '') + ' sent: ' + mon + ' -> ' + to);
-  Logger.log('Sent ' + subject + ' to ' + to);
+/* ───── Monthly reports (Sales Summary + Checks Summary). The Mac mini pulls RQ "Sales By Invoice" (Last Month) at 7:00 AM
+   on the 1st, builds Monthly_Sales_Summary_YYYY-MM.html/.xlsx and Monthly_Checks_Summary_YYYY-MM.html/.xlsx and saves them
+   to Google Drive. monthlyReportsRun (trigger, 1st of the month ~8:30 AM) emails both to Config MONTHLY_REPORTS_TO.
+   If the files are not there yet it alerts the admin and retries hourly (3 tries). ───── */
+var MONTHLY_REPORTS = [
+  { prefix: 'Monthly_Sales_Summary_', title: 'Monthly Sales Summary' },
+  { prefix: 'Monthly_Checks_Summary_', title: 'Monthly Checks Summary' }
+];
+function prevMonth_() { var d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return Utilities.formatDate(d, Session.getScriptTimeZone(), 'yyyy-MM'); }
+/** Newest Drive file with this exact name (Drive for desktop can leave duplicates). */
+function newestFile_(name) {
+  var it = DriveApp.getFilesByName(name), best = null;
+  while (it.hasNext()) { var f = it.next(); if (!f.isTrashed() && (!best || f.getLastUpdated() > best.getLastUpdated())) best = f; }
+  return best;
+}
+function monthlyFiles_(ym) {
+  return MONTHLY_REPORTS.map(function (r) {
+    return { r: r, html: newestFile_(r.prefix + ym + '.html'), xlsx: newestFile_(r.prefix + ym + '.xlsx') };
+  });
+}
+function sendMonthlyReport_(f, ym, to, preview) {
+  var mon = Utilities.formatDate(new Date(ym + '-15T12:00:00'), Session.getScriptTimeZone(), 'MMMM yyyy');
+  var subject = (preview ? '[PREVIEW] ' : '') + f.r.title + ' — ' + mon;
+  MailApp.sendEmail({ to: to, subject: subject, htmlBody: f.html.getBlob().getDataAsString('UTF-8'),
+    body: f.r.title + ' - ' + mon + '. Open in an HTML email app. Excel attached.',
+    attachments: f.xlsx ? [f.xlsx.getBlob()] : [], name: 'NY Connection Reports' });
+  logRun(f.r.title + (preview ? ' preview' : '') + ' sent: ' + mon + ' -> ' + to);
+  return subject;
+}
+/** Trigger target (1st of the month ~8:30 AM): send last month's reports once. */
+function monthlyReportsRun() {
+  var ym = prevMonth_(), props = PropertiesService.getScriptProperties();
+  if (props.getProperty('monthly_sent_' + ym)) return;
+  var cfg = getCfg_(), to = String(cfg.MONTHLY_REPORTS_TO || '').trim();
+  if (!to) { adminMail_('⚠️ Monthly reports not sent — no recipients', 'Config MONTHLY_REPORTS_TO is blank, so the ' + ym + ' monthly reports were not emailed.'); return; }
+  var files = monthlyFiles_(ym), missing = files.filter(function (f) { return !f.html; }).map(function (f) { return f.r.prefix + ym + '.html'; });
+  if (missing.length) {
+    var tries = Number(props.getProperty('monthly_tries_' + ym) || 0) + 1;
+    props.setProperty('monthly_tries_' + ym, String(tries));
+    var again = tries < 4;
+    if (again) ScriptApp.newTrigger('monthlyReportsRetry').timeBased().after(60 * 60 * 1000).create();
+    adminMail_('⚠️ Monthly reports for ' + ym + ' not ready' + (again ? ' — retrying in 1 hour' : ' — giving up'),
+      'Missing in Google Drive: ' + missing.join(', ') + '\n\nThe Mac mini builds these at 7:00 AM on the 1st (log: ~/Library/Logs/rq-pull.log, lines starting MONTHLY / BUILD).\n' +
+      (again ? 'Try ' + tries + ' of 4. ' : 'After 4 tries nothing was sent. Run ~/rq-pull/run_monthly_reports_now.command on the Mac mini, then run monthlyReportsRun in Apps Script.'));
+    return;
+  }
+  files.forEach(function (f) { sendMonthlyReport_(f, ym, to, false); });
+  props.setProperty('monthly_sent_' + ym, new Date().toISOString());
+}
+/** One-shot retry: clears its own trigger, then tries again. */
+function monthlyReportsRetry() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'monthlyReportsRetry') ScriptApp.deleteTrigger(t); });
+  monthlyReportsRun();
+}
+/** Preview last month's (or a given month's) reports to the admin only. */
+function monthlyReportsPreview(ym) {
+  ym = (typeof ym === 'string' && /^\d{4}-\d{2}$/.test(ym)) ? ym : prevMonth_();
+  var files = monthlyFiles_(ym), to = getCfg_().MONTHLY_REPORTS_PREVIEW_TO || 'jon.sanchez@nyconnectionli.com';
+  files.forEach(function (f) { if (!f.html) throw new Error('Missing ' + f.r.prefix + ym + '.html in Drive'); });
+  files.forEach(function (f) { Logger.log('Sent ' + sendMonthlyReport_(f, ym, to, true) + ' to ' + to); });
+}
+function monthlyReportsPreviewNovember() { monthlyReportsPreview('2026-11'); }
+/** One-time setup: the monthly trigger (1st of the month, 8:30 AM script time zone). */
+function setupMonthlyReports() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'monthlyReportsRun') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('monthlyReportsRun').timeBased().onMonthDay(1).atHour(8).nearMinute(30).create();
+  Logger.log('Monthly reports trigger set: day 1, ~8:30 AM ' + Session.getScriptTimeZone() + ' · recipients: ' + (getCfg_().MONTHLY_REPORTS_TO || '(Config MONTHLY_REPORTS_TO is blank)'));
 }
