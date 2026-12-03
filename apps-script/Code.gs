@@ -115,7 +115,7 @@ function runDaily() {
     // deposit, so hold the email until it lands (or DEVICE_WAIT_HOUR, then send with a warning banner).
     var haveDev = !cfg.DEVICE_QUERY || props.getProperty('dev_report_' + today) === '1';
     var devWait = Number(cfg.DEVICE_WAIT_HOUR) || 15, devOk = haveDev || hour * 60 + Number(Utilities.formatDate(now, tz, 'm')) >= devWait * 60 - 15;
-    if (haveRQ && haveBR && !haveDev && hour >= sendHour && props.getProperty('dev_missing_sent_' + today) !== '1') {
+    if (haveRQ && haveBR && !haveDev && hour >= sendHour && props.getProperty('alert_sent_' + target) !== '1' && props.getProperty('dev_missing_sent_' + today) !== '1') {
       props.setProperty('dev_missing_sent_' + today, '1');
       adminMail_('⏸ Recon email on hold — Brinks Device Activity report not in yet',
         'The Brinks "Device Activity Report" (smart-safe drops) has not arrived today, so smart-safe stores would all show MISSING DEPOSIT.\n\n' +
@@ -1662,4 +1662,48 @@ function setupMonthlyReports() {
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'monthlyReportsRun') ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('monthlyReportsRun').timeBased().onMonthDay(1).atHour(8).nearMinute(30).create();
   Logger.log('Monthly reports trigger set: day 1, ~8:30 AM ' + Session.getScriptTimeZone() + ' · recipients: ' + (getCfg_().MONTHLY_REPORTS_TO || '(Config MONTHLY_REPORTS_TO is blank)'));
+}
+
+/** One-off correction: stores flagged "Missing deposit" in the 1 PM email because the Brinks Device Activity report came late.
+ *  Emails each corrected store's SM (DM cc'd) and one summary to the DMs involved + recon team. */
+function sendDepositCorrections() {
+  var d = '2026-12-02';
+  // The 41 stores listed as "Missing deposit" in the 1 PM email for Wed 12/2
+  var flagged = 'WZ1532 WZ1607 WZ1527 WZ1623 WZ1595 WZ1524 WZ1619 WZ1590 WZ1613 WZ1609 WZ1589 WZ1473 WZ1605 WZ1610 WZ1585 WZ1626 WZ1097 WZ1617 WZ1594 WZ1531 WZ1596 WZ1096 WZ1523 WZ1611 WZ1588 WZ1598 WZ1621 WZ244C WZ1376 WZ1624 WZ1587 WZ1597 WZ1526 WZ1481 WZ1608 WZ1593 WZ1627 WZ1482 WZ1377 WZ1492 WZ1618'.split(' ');
+  var cfg = getCfg_(), tz = Session.getScriptTimeZone(), map = loadStoreMap_(), wz = {};
+  flagged.forEach(function (w) { wz[w] = 1; });
+  // keep only the ones that now show a deposit (not still missing / short)
+  var log = readTab_(TABS.LOG).filter(function (r) { return normDate_(r[0]) === d && wz[String(r[1]).toUpperCase()]; })
+    .filter(function (r) { var st = String(r[16] || r[8]); return /RESOLVED/.test(st) || !/MISSING|SHORT/.test(st); })
+    .sort(function (a, b) { return Number(b[6]) - Number(a[6]); });
+  var day = Utilities.formatDate(new Date(d + 'T12:00:00'), tz, 'EEE M/d');
+  var money = function (n) { return (n < 0 ? '-$' : '$') + Math.abs(Number(n)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+  var sm = 0, noSM = [], dms = {}, rows = [];
+  log.forEach(function (r) {
+    var s = map.byWZ[r[1]] || {};
+    rows.push('<tr style="border-top:1px solid #eee"><td>' + r[2] + ' <span style="color:#888">' + r[1] + '</span></td><td>' + (s.dm || '') + '</td><td align="right">' + money(r[5]) + '</td><td align="right">' + money(r[6]) + '</td><td style="color:#188038"><b>Received</b></td></tr>');
+    String(s.dmEmail || '').split(/[,;]\s*/).filter(String).forEach(function (e) { dms[e.trim()] = 1; });
+    if (!s.smEmail) { noSM.push(r[2]); return; }
+    var html = '<div style="font:14px Arial;color:#202124;max-width:640px">' + emailHeader_(r[2] + ' (' + r[1] + ') · ' + day + ' · Correction', reportTimes_(d)) +
+      '<p>Hi ' + (String(s.sm).split(/[ ,&]/)[0] || 'team') + ',</p>' +
+      '<p><b>Please disregard today\'s "Missing deposit" email for ' + day + '.</b> Brinks sent the smart-safe report late, so your drop wasn\'t in the system when the 1 PM email went out. Your deposit has been received and matches:</p>' +
+      '<table cellpadding="7" style="border-collapse:collapse;font:14px Arial;border:1px solid #e0e0e0">' +
+      '<tr><td style="color:#666">Status</td><td><b style="color:#188038">Deposit received ✅</b></td></tr>' +
+      '<tr style="border-top:1px solid #eee"><td style="color:#666">RQ cash deposit</td><td>' + money(r[5]) + '</td></tr>' +
+      '<tr style="border-top:1px solid #eee"><td style="color:#666">Brinks deposit</td><td>' + money(r[6]) + '</td></tr></table>' +
+      '<p style="margin-top:14px">No action needed — thank you, and sorry for the confusion.</p></div>';
+    sendMail_({ to: s.smEmail, cc: s.dmEmail || '', subject: '✅ Correction: ' + r[2] + ' — deposit received for ' + day, htmlBody: html,
+      replyTo: [s.dmEmail, replyTo_(cfg)].filter(String).join(',') });
+    sm++;
+  });
+  if (rows.length) {
+    var to = Object.keys(dms).concat(String(cfg.RECON_TEAM || '').split(/[,;]\s*/), String(cfg.EXTRA_ALERT_TO || '').split(/[,;]\s*/), [adminEmail_()]).filter(String).join(',');
+    sendMail_({ to: to, subject: '✅ Correction — ' + rows.length + ' stores DID deposit on ' + day + ' (Brinks report was late)',
+      htmlBody: '<div style="font:14px Arial;color:#202124;max-width:760px">' + emailHeader_('Correction · ' + day, reportTimes_(d)) +
+        '<p>Team — Brinks did not send the smart-safe (Device Activity) report this morning, so today\'s 1 PM recon email listed smart-safe stores as <b>Missing deposit</b> even though they dropped. We loaded the report and re-ran the recon. <b>These ' + rows.length + ' stores deposited — no follow-up needed.</b> Store managers were emailed a correction.</p>' +
+        '<table cellpadding="6" style="border-collapse:collapse;font:13px Arial"><tr style="background:#f1f3f4"><th align="left">Store</th><th align="left">DM</th><th align="right">RQ</th><th align="right">Brinks</th><th align="left">Status</th></tr>' + rows.join('') + '</table>' +
+        '<p>Stores not on this list that were flagged today still need follow-up — see the dashboard for the current status.</p></div>', replyTo: replyTo_(cfg) });
+  }
+  logRun('Deposit corrections ' + d + ': ' + rows.length + ' stores corrected, ' + sm + ' SM emails, summary to DMs' + (noSM.length ? '; no SM email: ' + noSM.join(', ') : ''));
+  Logger.log(rows.length + ' corrected, ' + sm + ' SM emails');
 }
