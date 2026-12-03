@@ -1583,17 +1583,20 @@ function backfillNoSafe() {
    Monthly_Sales_Summary_YYYY-MM.html / .xlsx. These send the newest one. ───── */
 function sendMonthlySalesPreview() { sendMonthlySales_(true); }
 function sendMonthlySalesFinal() { sendMonthlySales_(false); }
-function sendMonthlySales_(preview) {
-  var pick = null, it = DriveApp.searchFiles("title contains 'Monthly_Sales_Summary_' and mimeType = 'text/html' and trashed = false");
-  while (it.hasNext()) { var f = it.next(), m = f.getName().match(/^Monthly_Sales_Summary_(\d{4}-\d{2})\.html$/); if (m && (!pick || m[1] > pick.ym)) pick = { ym: m[1], f: f }; }
-  if (!pick) throw new Error('No Monthly_Sales_Summary_YYYY-MM.html in Drive');
-  var att = [], xi = DriveApp.getFilesByName('Monthly_Sales_Summary_' + pick.ym + '.xlsx');
+function sendMonthlyChecksPreview() { sendMonthlySales_(true, 'Monthly_Checks_Summary_', 'Monthly Checks Summary'); }
+function sendMonthlyChecksFinal() { sendMonthlySales_(false, 'Monthly_Checks_Summary_', 'Monthly Checks Summary'); }
+function sendMonthlySales_(preview, prefix, title) {
+  prefix = prefix || 'Monthly_Sales_Summary_'; title = title || 'Monthly Sales Summary';
+  var pick = null, it = DriveApp.searchFiles("title contains '" + prefix + "' and mimeType = 'text/html' and trashed = false");
+  while (it.hasNext()) { var f = it.next(), m = f.getName().match(new RegExp('^' + prefix + '(\\d{4}-\\d{2})\\.html$')); if (m && (!pick || m[1] > pick.ym)) pick = { ym: m[1], f: f }; }
+  if (!pick) throw new Error('No ' + prefix + 'YYYY-MM.html in Drive');
+  var att = [], xi = DriveApp.getFilesByName(prefix + pick.ym + '.xlsx');
   if (xi.hasNext()) att.push(xi.next().getBlob());
   var cfg = getCfg_(), to = preview ? (cfg.MONTHLY_SALES_PREVIEW_TO || 'jon.sanchez@nyconnectionli.com') : String(cfg.MONTHLY_SALES_TO || '').trim();
   if (!to) throw new Error('Config MONTHLY_SALES_TO is blank');
   var mon = Utilities.formatDate(new Date(pick.ym + '-15T12:00:00'), Session.getScriptTimeZone(), 'MMMM yyyy');
-  var subject = (preview ? '[PREVIEW] ' : '') + 'Monthly Sales Summary — ' + mon;
+  var subject = (preview ? '[PREVIEW] ' : '') + title + ' — ' + mon;
   MailApp.sendEmail({ to: to, subject: subject, htmlBody: pick.f.getBlob().getDataAsString('UTF-8'), attachments: att, name: 'NY Connection Reports' });
-  logRun('Monthly sales ' + (preview ? 'preview' : 'email') + ' sent: ' + mon + ' -> ' + to);
+  logRun(title + (preview ? ' preview' : '') + ' sent: ' + mon + ' -> ' + to);
   Logger.log('Sent ' + subject + ' to ' + to);
 }
