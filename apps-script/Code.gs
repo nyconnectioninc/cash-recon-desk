@@ -33,6 +33,7 @@ var DEFAULT_CFG = {
   ACH_FOLDER_PATH: 'Brinks Recon/ACH Reports',         // or drop an ACH report export here
   RECHECK_DAYS: '3',                 // re-reconcile this many recent days each run (late bags)
   MISSING_FILE_ALERT_HOUR: '11',     // after this hour, email admin if inputs still missing
+  DEVICE_WAIT_HOUR: '15',            // hold the recon email for the Brinks Device Activity report until (this hour - 15 min), then send with a warning
   ALERT_SEND_HOUR: '12',             // daily recon email goes out at/after this hour (recon itself keeps refreshing from 6 AM)
   RUN_END_HOUR: '15',                // runDaily stops acting at this hour (checks every 15 min until then)
   MONTHLY_REPORTS_TO: '',            // monthly sales + checks emails (comma-separated)
@@ -110,6 +111,17 @@ function runDaily() {
     var target = addDays_(today, -1);
     var haveRQ = rqDates_().indexOf(target) >= 0;
     var haveBR = brinksReportDates_().indexOf(today) >= 0;
+    // Smart-safe drops are only on the Device Activity report. Without it every smart-safe store looks like a missing
+    // deposit, so hold the email until it lands (or DEVICE_WAIT_HOUR, then send with a warning banner).
+    var haveDev = !cfg.DEVICE_QUERY || props.getProperty('dev_report_' + today) === '1';
+    var devWait = Number(cfg.DEVICE_WAIT_HOUR) || 15, devOk = haveDev || hour * 60 + Number(Utilities.formatDate(now, tz, 'm')) >= devWait * 60 - 15;
+    if (haveRQ && haveBR && !haveDev && hour >= sendHour && props.getProperty('dev_missing_sent_' + today) !== '1') {
+      props.setProperty('dev_missing_sent_' + today, '1');
+      adminMail_('⏸ Recon email on hold — Brinks Device Activity report not in yet',
+        'The Brinks "Device Activity Report" (smart-safe drops) has not arrived today, so smart-safe stores would all show MISSING DEPOSIT.\n\n' +
+        'The ' + target + ' recon email is on hold until it lands. If it is still missing at ' + (devWait - 1) + ':45, the email goes out with a warning banner.\n\n' +
+        'To fix now: in the Brinks portal run the Device Activity Report for ' + target + ' and email it (as an attachment) to jonsanchez0009@gmail.com with "Device Activity" in the subject — it is picked up within 15 minutes.');
+    }
 
     // Once yesterday's email is out, only re-run the (slow, lock-holding) recon when new data actually arrived,
     // so the dashboard's saves aren't blocked by a 6-minute run every 15 minutes.
@@ -118,17 +130,18 @@ function runDaily() {
       // Yesterday first, so the email never waits on the older re-checks (each day takes ~1-3 min with ~100 stores
       // and a run is capped at 6 min). Older days are re-checked with whatever time is left; the next run continues.
       var t0 = now.getTime(), n = Number(cfg.RECHECK_DAYS) || 3, win = [target];
-      var due = hour >= sendHour && props.getProperty('alert_sent_' + target) !== '1';
+      var due = hour >= sendHour && devOk && props.getProperty('alert_sent_' + target) !== '1';
+      var sendOpts = haveDev ? {} : { noDevice: true };
       // Send time and yesterday was already reconciled by an earlier run today: send FIRST, so a slow or
       // timed-out run can never hold the email back. The recon below still refreshes Daily_Log.
       var reconAt = Number(props.getProperty('reconciled_' + target)) || 0;
       if (due && reconAt && Utilities.formatDate(new Date(reconAt), tz, 'yyyy-MM-dd') === today) {
-        sendAlert_(target); props.setProperty('alert_sent_' + target, '1'); due = false;
+        sendAlert_(target, sendOpts); props.setProperty('alert_sent_' + target, '1'); due = false;
       }
       reconcileAndWrite_(target);
       props.setProperty('reconciled_' + target, String(Date.now()));
       if (due) netWindow_([target]);
-      if (due) { sendAlert_(target); props.setProperty('alert_sent_' + target, '1'); }   // email waits for ALERT_SEND_HOUR
+      if (due) { sendAlert_(target, sendOpts); props.setProperty('alert_sent_' + target, '1'); }   // email waits for ALERT_SEND_HOUR
       for (var i = 1; i < n; i++) {
         if (Date.now() - t0 > 240000) { logRun('Re-check of older days deferred to the next run (time limit)'); break; }
         var d = addDays_(target, -i); reconcileAndWrite_(d); win.push(d);
@@ -317,6 +330,7 @@ function ingestBrinks(query) {
         logRun('Brinks email ' + reportDate + ' skipped: ' + e.message); return;
       }
       props.setProperty('br_' + msg.getId(), reportDate);
+      if (query === cfg.DEVICE_QUERY) props.setProperty('dev_report_' + reportDate, '1');
       addBrinksReportDate_(reportDate, msg.getDate());
       t.addLabel(label);
       logRun('Brinks ingested (email ' + reportDate + '): ' + count + ' bags');
@@ -710,6 +724,7 @@ function sendAlert_(bizDate, opts) {
   var html = '<div style="font:14px Arial;color:#202124;max-width:820px">' +
     emailHeader_(day + ' · ' + matched + ' of ' + total + ' stores matched', times) +
     (test ? '<p style="background:#fff3cd;padding:8px">TEST MODE — this alert went to the admin only.</p>' : '') +
+    (opts.noDevice ? '<p style="padding:8px 10px;background:#fce8e6;border-left:3px solid #c5221f"><b>Brinks did not send the Device Activity report today.</b> Smart-safe drops are only on that report, so smart-safe stores below may show <b>Missing deposit</b> even though they dropped. They will update automatically once Brinks sends it.</p>' : '') +
     (rqClosedDays_().indexOf(bizDate) >= 0 ? '<p style="padding:8px 10px;background:#e8f0fe;border-left:3px solid #1a73e8"><b>RQ shows no cashouts for ' + day + ' (stores closed).</b> Any Brinks bags below were dropped that day; they will be matched to the surrounding days automatically.</p>' : '') +
     '<p><b>' + matched + ' of ' + total + '</b> stores matched for <b>' + day + '</b>. Bags dropped the next morning are counted for the prior day; late bags update this log automatically.</p>' +
     table('❌ Missing deposit', '#c5221f', groups['MISSING DEPOSIT']) +
