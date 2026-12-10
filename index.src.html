@@ -562,7 +562,7 @@ async function api(action,payload){
 }
 const errText = r => ({not_configured:"The dashboard isn't connected to its backend yet.",network:"Couldn't reach the server. Check your connection.",
   read_only:"Your access is view-only.",reason_required:"Add a reason for the adjustment.",bad_amount:"Enter a valid amount.",
-  admin_only:"Only admins can do that.",day_locked:"That day is closed. An admin has to reopen it first.",no_extra:"There's no extra amount on this day to move.",
+  admin_only:"Only admins can do that.",day_locked:"That day is closed. It has to be reopened first.",no_extra:"There's no extra amount on this day to move.",
   pick_days:"Pick at least one earlier day.",nothing_to_move:"Those days have nothing open to cover.",not_allowed:"That store isn't in your access.",bad_date:"Pick a valid date.",cant_remove_self:"You can't remove your own admin access.",server_error:"The server hit an error. Try again.",
   busy:"The recon is still updating. Your changes weren't saved. Try again in a minute.",
   note_required:"Adjustments over $100 need a note: what happened and who confirmed it.",
@@ -999,8 +999,9 @@ function dropCaches(){ S.range={}; S.safe=null; S.hcache={}; S.heatData=null; S.
 function lockBar(){
   const d=S.date, l=isLocked(d);
   if(!S.me.canEdit && !l) return "";
-  const btn = l ? (S.me.isAdmin?`<button class="btn" id="unlock">Reopen day</button>`:"") : `<button class="btn" id="lockday">Close day</button>`;
-  return `<div class="lockbar ${l?"on":""}"><span>${l?`🔒 <b>Day closed.</b> ${lockedMsg(d)}. Adjustments are locked${S.me.isAdmin?"; reopen to change anything":""}.`:"Close the day once every exception is explained. Closing locks edits; only an Admin can reopen."}</span>${btn}</div>`;
+  const canRe = S.me.isAdmin||S.me.canReopen;
+  const btn = l ? (canRe?`<button class="btn" id="unlock">Reopen day</button>`:"") : `<button class="btn" id="lockday">Close day</button>`;
+  return `<div class="lockbar ${l?"on":""}"><span>${l?`🔒 <b>Day closed.</b> ${lockedMsg(d)}. Adjustments are locked${canRe?"; reopen to change anything":""}.`:"Close the day once every exception is explained. Closing locks edits; only an Admin (or an Editor allowed to reopen) can reopen."}</span>${btn}</div>`;
 }
 async function setLock(lock){
   const r=await api("lockDay",{date:S.date,lock}); if(!r.ok){ toast(errText(r)); return; }
