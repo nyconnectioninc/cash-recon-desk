@@ -86,7 +86,8 @@ function deskFindUser_(email) {
     if (!deskTrue_(v[i][4])) return null;
     var role = DESK_ROLES.indexOf(String(v[i][2]).trim()) >= 0 ? String(v[i][2]).trim() : 'Store Viewer';
     return { email: email, name: String(v[i][1] || email.split('@')[0]), role: role, scope: String(v[i][3] || '').trim(),
-      canEdit: role === 'Admin' || role === 'Editor', isAdmin: role === 'Admin' };
+      canEdit: role === 'Admin' || role === 'Editor', isAdmin: role === 'Admin',
+      canReopen: role === 'Admin' || (role === 'Editor' && deskTrue_(v[i][6])) };   // Users col G "Can Reopen"
   }
   return null;
 }

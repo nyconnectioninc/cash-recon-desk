@@ -335,7 +335,7 @@ function desk2UndoAlloc_(me, id) {
 function desk2Lock_(me, date, lockIt) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { ok: false, error: 'bad_date' };
   if (lockIt && !me.canEdit) return { ok: false, error: 'read_only' };
-  if (!lockIt && !me.isAdmin) return { ok: false, error: 'admin_only' };
+  if (!lockIt && !(me.isAdmin || me.canReopen)) return { ok: false, error: 'admin_only' };   // Admins, or Editors with Users col G "Can Reopen"
   var sh = desk2Tab_(DESK2.LOCKS, DESK2.LOCK_H), v = sh.getDataRange().getValues();
   for (var i = v.length - 1; i >= 1; i--) if (normDate_(v[i][0]) === date) { if (lockIt) return { ok: true, locks: desk2Locks_() }; sh.deleteRow(i + 1); }
   if (lockIt) sh.appendRow([date, me.name, new Date()]);
