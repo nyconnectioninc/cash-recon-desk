@@ -203,6 +203,11 @@ h3{font-size:15px;margin:0;font-weight:650}
 }
 /* v2 */
 .tiles.t6{grid-template-columns:repeat(6,minmax(0,1fr))}
+.dir-h{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) minmax(0,1.3fr)}
+.dir-r{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) minmax(0,1.3fr);gap:14px;align-items:start;padding:10px 14px;border-top:1px solid var(--sep)}
+.dir-r .st b{white-space:normal}
+@media (max-width:860px){.dir-r{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px 14px}.dir-r .st{grid-column:1/-1}}
+@media (max-width:520px){.dir-r{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:1100px){.tiles.t6{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (max-width:640px){.tiles.t6{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .tiles.t4{grid-template-columns:repeat(4,minmax(0,1fr))}
@@ -376,6 +381,7 @@ const STATUS = {
 };
 const FILTERS = [["open","Open"],["missing","Missing"],["short","Short"],["over","Over"],["bonly","Bag, no cashout"],["ok","Matched"],["nosafe","No safe"],["all","All"]];
 const IC = {
+  book:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/><circle cx="12" cy="8.5" r="2"/></svg>',
   day:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
   open:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8v5M12 16.5v.5"/><path d="M10.3 3.9 2.5 17.5A2 2 0 0 0 4.2 20.5h15.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>',
   store:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v10h16V10M3 10l2-6h14l2 6M9 20v-6h6v6"/></svg>',
@@ -533,7 +539,7 @@ function navItems(){
   const b=S.boot, open=(b&&b.carry?b.carry.length:0);
   const td=b&&S.date?(b.days.find(d=>d.date===S.date)||{}).open:0;
   const it=[["todo","To do",IC.todo,"var(--red)",td?String(td):""],["day","Daily recon",IC.day,"var(--accent)",""],["dms","DM board",IC.team,"var(--indigo)",""],["heat","Heatmap",IC.grid,"var(--orange)",""],["open","Still open",IC.open,"var(--red)",open?String(open):""],["safe","Safe tracker",IC.safe,"var(--orange)",""],
-    ["score","Scorecard",IC.score,"var(--purple)",""],["cal","Store calendar",IC.day,"var(--teal)",""],["stores","Stores",IC.store,"var(--green)",b?String(b.stores.length):""],["export","Export",IC.export,"var(--faint)",""]];
+    ["score","Scorecard",IC.score,"var(--purple)",""],["cal","Store calendar",IC.day,"var(--teal)",""],["stores","Stores",IC.store,"var(--green)",b?String(b.stores.length):""],["dir","Directory",IC.book,"var(--teal)",""],["export","Export",IC.export,"var(--faint)",""]];
   if(S.me&&S.me.isAdmin) it.push(["team","People & access",IC.team,"var(--indigo)",b&&b.pendingRequests?String(b.pendingRequests):""]);
   return it;
 }
@@ -587,14 +593,14 @@ function openMenu(){ menuMode=true;
 function go(v){ S.view=v; render(); window.scrollTo(0,0);
   if(v==="team"){ if(!S.users) loadUsers(); loadReqs(); }
   if(v==="safe") loadSafe(); if(v==="score"&&!S.scoreData) loadScore(); if(v==="cal"&&!S.calData) loadCal();
-  if(v==="dms"&&S.dmN===7) loadDmRange(); if(v==="heat") loadHeat(); }
+  if(v==="dms"&&S.dmN===7) loadDmRange(); if(v==="heat") loadHeat(); if(v==="dir") loadDir(); }
 
 function render(){
   if(!S.token){ renderLogin(); return; }
   renderShell(); if(!S.boot) return; renderSide();
   const m=$("main");
   m.innerHTML=`<div class="wrap">${mbar()}${S.boot.testMode&&S.me.isAdmin?`<div class="banner"><b>Test mode is on.</b> The daily alert email only goes to the admin + recon team. DMs aren't emailed yet.</div>`:""}${
-    ({todo:viewTodo,dms:viewDms,heat:viewHeat,store:viewStorePage,day:viewDay,open:viewOpen,stores:viewStores,team:viewPeople,safe:viewSafe,score:viewScore,cal:viewCal,export:viewExport}[S.view]||viewDay)()}</div>`;
+    ({todo:viewTodo,dms:viewDms,heat:viewHeat,store:viewStorePage,day:viewDay,open:viewOpen,stores:viewStores,dir:viewDir,team:viewPeople,safe:viewSafe,score:viewScore,cal:viewCal,export:viewExport}[S.view]||viewDay)()}</div>`;
   m.querySelectorAll("[data-mview]").forEach(x=>x.onclick=()=>go(x.dataset.mview));
   const mm=$("mmenu"); if(mm) mm.onclick=openMenu;
   bindView();
@@ -704,6 +710,42 @@ function viewStores(){
   <div class="tbl"><div class="th"><span>Store</span><span>DM</span><span class="r"></span><span class="r"></span><span class="r">Latest diff</span><span class="r">Latest status</span></div>
   ${st.map(s=>{ const r=idx[s.wz]; return `<button class="tr" data-store="${s.wz}"><span class="st"><b>${esc(s.name)}</b><small>${esc(s.wz)} · ${esc(s.company)}${s.active?"":" · not live"}</small></span><span class="dm">${esc(s.dm)}</span><span class="c-rq"></span><span class="c-br"></span>
     <span class="r num c-diff">${r?(Math.abs(r.finalDiff)<.005?"—":money(r.finalDiff,1)):""}</span><span class="cell-st">${r?pill(r):'<span class="pill p-none">—</span>'}</span></button>`; }).join("")||`<div class="empty"><b>No stores match</b></div>`}</div>`;
+}
+
+/* ---------- Directory ---------- */
+async function loadDir(force){ if(S.dir&&!force) return; const r=await api("directory"); if(r.ok){ S.dir=r.stores; if(S.view==="dir") render(); } else toast(errText(r)); }
+function dirPeople(names,emails){
+  const n=String(names||"").split(/\s*(?:[,;\/&]|\band\b)\s*/i).map(x=>x.trim()).filter(Boolean);
+  const e=String(emails||"").split(/[,;\s\/]+/).map(x=>x.trim()).filter(x=>x.includes("@"));
+  const used=new Set(), out=n.map(x=>{ const parts=x.toLowerCase().split(/\s+/).filter(p=>p.length>1);
+    const m=e.find(y=>!used.has(y)&&parts.some(p=>y.toLowerCase().split("@")[0].includes(p))); if(m) used.add(m); return {name:x,email:m||""}; });
+  const left=e.filter(y=>!used.has(y)); out.forEach(o=>{ if(!o.email&&left.length) o.email=left.shift(); });
+  left.forEach(y=>out.push({name:"",email:y})); return out;
+}
+function dirPerson(p){ const em=p.email?`<a href="mailto:${esc(p.email)}" style="color:var(--accent);text-decoration:none;word-break:break-all">${esc(p.email)}</a>`:'<span style="color:var(--faint)">no email on file</span>';
+  return `<div style="line-height:1.35;margin:2px 0"><b style="font-weight:600">${esc(p.name||"")}</b>${p.name?"<br>":""}<small style="font-size:12px">${em}</small></div>`; }
+function viewDir(){
+  const by=S.dirBy||"store", st=S.dir;
+  const head=`<div class="top"><div><div class="eyebrow">CONTACTS</div><h1>Directory</h1><p class="sub">The DM and store manager for every store. Tap an email to write to them. Contacts come from the store list, so a change there shows here.</p></div></div>
+  <div class="toolbar"><div class="seg">${[["store","By store"],["dm","By DM"]].map(([k,l])=>`<button data-dirby="${k}" aria-pressed="${by===k}">${l}</button>`).join("")}</div>
+  <label class="search">${IC.search}<input id="q" placeholder="Store, WZ #, name or email" value="${esc(S.q)}" aria-label="Search the directory"></label></div>`;
+  if(!st) return head+`<div class="tbl"><div class="empty"><b>Loading…</b></div></div>`;
+  const q=S.q.toLowerCase(), list=st.filter(s=>!q||`${s.name} ${s.wz} ${s.company} ${s.dm} ${s.dmEmail} ${s.sm} ${s.smEmail}`.toLowerCase().includes(q));
+  if(!list.length) return head+`<div class="tbl"><div class="empty"><b>No one matches</b>Try a store name, WZ # or person.</div></div>`;
+  if(by==="store"){
+    return head+`<div class="tbl"><div class="th dir-h"><span>Store</span><span>DM</span><span>Store manager</span></div>
+    ${list.map(s=>`<div class="dir-r"><span class="st"><b>${esc(s.name)}</b><small>${esc(s.wz)}${s.company?" · "+esc(s.company):""}${s.active?"":" · not live"}</small></span>
+      <span>${dirPeople(s.dm,s.dmEmail).map(dirPerson).join("")||'<span style="color:var(--faint)">—</span>'}</span>
+      <span>${dirPeople(s.sm,s.smEmail).map(dirPerson).join("")||'<span style="color:var(--faint)">No store manager on file</span>'}</span></div>`).join("")}</div>
+    <p class="fine">${list.length} stores · ${list.filter(s=>!s.smEmail).length} without a store manager email</p>`;
+  }
+  const groups={}; list.forEach(s=>{ const k=s.dm||"No DM on file"; (groups[k]=groups[k]||{dm:s.dm,dmEmail:s.dmEmail,stores:[]}).stores.push(s); if(!groups[k].dmEmail&&s.dmEmail) groups[k].dmEmail=s.dmEmail; });
+  return head+Object.keys(groups).sort((a,b)=>a.localeCompare(b)).map(k=>{ const gp=groups[k];
+    return `<div class="card" style="padding:18px 20px;margin-bottom:12px"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:flex-start">
+      <div>${dirPeople(gp.dm,gp.dmEmail).map(dirPerson).join("")||`<b>${esc(k)}</b>`}</div><span class="fine" style="margin:0">${gp.stores.length} store${gp.stores.length===1?"":"s"}</span></div>
+      <div style="margin-top:10px;border-top:1px solid var(--sep)">${gp.stores.map(s=>`<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:12px;padding:9px 0;border-bottom:1px solid var(--sep)">
+        <span><b style="font-weight:600">${esc(s.name)}</b><br><small style="color:var(--muted)">${esc(s.wz)}</small></span>
+        <span>${dirPeople(s.sm,s.smEmail).map(dirPerson).join("")||'<span style="color:var(--faint);font-size:13px">No store manager on file</span>'}</span></div>`).join("")}</div></div>`; }).join("");
 }
 
 /* ---------- Team ---------- */
@@ -1391,6 +1433,7 @@ function bindView(){
     xf.querySelectorAll("[data-xfmt]").forEach(b=>b.onclick=()=>{ readExp(); S.exp.fmt=b.dataset.xfmt; render(); });
     xf.querySelectorAll("[data-xr]").forEach(b=>b.onclick=()=>{ readExp(); const last=S.boot.days[0]?S.boot.days[0].date:ymd(new Date()); S.exp.to=last;
       S.exp.from=b.dataset.xr==="mtd"?last.slice(0,8)+"01":addD(last,-Number(b.dataset.xr)); render(); }); }
+  m.querySelectorAll("[data-dirby]").forEach(x=>x.onclick=()=>{ S.dirBy=x.dataset.dirby; render(); });
   if(S.view==="team") bindPeople();
   bindV3();
   if(S.view==="stores"&&S.boot.days[0]&&!S.days[S.boot.days[0].date]) loadDay(S.boot.days[0].date).then(()=>{ S.view="stores"; render(); });

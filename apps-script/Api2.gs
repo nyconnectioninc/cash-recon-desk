@@ -52,6 +52,7 @@ function desk2Route_(me, b) {
     case 'requests':    return desk2Requests_(me);
     case 'decide':      return desk2Decide_(me, b);
     case 'exportSheet': return desk2ExportSheet_(me, b);
+    case 'directory':   return desk2Directory_(me);
   }
   return null;
 }
@@ -459,4 +460,18 @@ function desk2SelfTest() {
   s.safes.slice().sort(function (a, b) { return b.drops - a.drops; }).slice(0, 12).forEach(function (x) {
     console.log(x.id + ' last=' + (x.last ? new Date(x.last).toISOString().slice(0, 16) : '—') + ' bags=' + x.bags + ' $' + x.drops + ' missed=' + x.missed.length + ' noRecord=' + x.noRecord.length + ' rqSince=' + x.rqSince);
   });
+}
+
+
+/** Contact directory: every store's DM and store manager(s), for any signed-in user. Quiet stores are left out for non-admins. */
+function desk2Directory_(me) {
+  var map = loadStoreMap_().byWZ, cfg = getCfg_();
+  var quiet = String(cfg.QUIET_STORES || '').toUpperCase().split(/[,;\s]+/).filter(String);
+  var list = Object.keys(map).filter(function (w) { return me.isAdmin || quiet.indexOf(w.toUpperCase()) < 0; }).map(function (w) {
+    var s = map[w];
+    return { wz: w, name: String(s.name || w), company: String(s.company || ''), dm: String(s.dm || ''), dmEmail: String(s.dmEmail || ''),
+      sm: String(s.sm || ''), smEmail: String(s.smEmail || ''), active: !!s.active };
+  });
+  list.sort(function (x, y) { return x.name.localeCompare(y.name); });
+  return { ok: true, stores: list };
 }
