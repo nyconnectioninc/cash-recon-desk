@@ -817,7 +817,7 @@ async function rowSheet(date,wz){
 function pendHtml(list){
   if(!list.length) return "";
   return `<div><div class="group-h"><h3>Waiting for admin approval</h3><span>${list.length}</span></div><div class="mini">${list.map(p=>`<div class="mini-r"><span>${esc(p.by)} · ${esc(p.reason)}</span><b class="num">${money(p.adj,1)}</b>
-    <small>${esc(p.note)}${S.me.isAdmin?`<br><span class="quick" style="display:inline-flex;gap:6px;margin-top:6px"><button type="button" data-padj="${esc(p.id)}" data-ok="1">Approve</button><button type="button" data-padj="${esc(p.id)}" data-ok="0">Reject</button></span>`:" · Not applied until an admin approves it"}</small></div>`).join("")}</div></div>`;
+    <small>${esc(p.note)}${(S.me.isAdmin||S.me.canApprove)?`<br><span class="quick" style="display:inline-flex;gap:6px;margin-top:6px"><button type="button" data-padj="${esc(p.id)}" data-ok="1">Approve</button><button type="button" data-padj="${esc(p.id)}" data-ok="0">Reject</button></span>`:" · Not applied until an admin approves it"}</small></div>`).join("")}</div></div>`;
 }
 async function histInto(wz,date){
   S.hcache=S.hcache||{}; const r=S.hcache[wz]||await api("store",{wz,days:30}); if(r.ok) S.hcache[wz]=r; const box=$("h-box"); if(!box) return r;

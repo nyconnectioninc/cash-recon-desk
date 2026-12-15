@@ -87,7 +87,8 @@ function deskFindUser_(email) {
     var role = DESK_ROLES.indexOf(String(v[i][2]).trim()) >= 0 ? String(v[i][2]).trim() : 'Store Viewer';
     return { email: email, name: String(v[i][1] || email.split('@')[0]), role: role, scope: String(v[i][3] || '').trim(),
       canEdit: role === 'Admin' || role === 'Editor', isAdmin: role === 'Admin',
-      canReopen: role === 'Admin' || (role === 'Editor' && deskTrue_(v[i][6])) };   // Users col G "Can Reopen"
+      canReopen: role === 'Admin' || (role === 'Editor' && deskTrue_(v[i][6])),
+      canApprove: role === 'Admin' || (role === 'Editor' && deskTrue_(v[i][7])) };   // Users col H "Can Approve $1000+"   // Users col G "Can Reopen"
   }
   return null;
 }
@@ -211,7 +212,7 @@ function deskBootstrap_(me) {
   var pending = 0;
   if (me.isAdmin) readTab_(DESK2.REQ).forEach(function (r) { if (String(r[6]) === 'Pending') pending++; });
   return { ok: true, me: me, days: days, carry: carry, stores: stores, tolerance: Number(cfg.TOLERANCE) || 5,
-    safeLimit: Number(cfg.SAFE_LIMIT) || 5000, locks: desk2Locks_(), pendingRequests: pending, pendingAdj: me.isAdmin ? deskPending_().length : 0, testMode: isTest_(cfg), lastRun: run ? { at: run[0] instanceof Date ? run[0].getTime() : null, msg: String(run[1]).slice(0, 160) } : null };
+    safeLimit: Number(cfg.SAFE_LIMIT) || 5000, locks: desk2Locks_(), pendingRequests: pending, pendingAdj: me.canApprove ? deskPending_().length : 0, testMode: isTest_(cfg), lastRun: run ? { at: run[0] instanceof Date ? run[0].getTime() : null, msg: String(run[1]).slice(0, 160) } : null };
 }
 
 function deskDay_(me, date) {
@@ -287,7 +288,7 @@ function deskSaveAdj_(me, b, approved) {
           return { ok: false, error: 'wrong_sign', suggest: round2_(-diff) };
         if (a && (Math.abs(a) > ADJ_RULES.SPLIT_OVER || /late|drop|combined|several days|multiple days/i.test(reason)) && ack.indexOf('split') < 0)
           return { ok: false, error: 'use_split' };
-        if (!me.isAdmin && Math.abs(a) > ADJ_RULES.APPROVAL_OVER) {
+        if (!me.canApprove && Math.abs(a) > ADJ_RULES.APPROVAL_OVER) {
           var id = 'PA-' + Utilities.getUuid().slice(0, 8);
           desk2Tab_(ADJ_RULES.PENDING, ADJ_RULES.PENDING_H).appendRow([id, date, wz, cur.store, a, reason, note, me.name + ' <' + me.email + '>', new Date(), 'Pending', '', '']);
           deskLog_(me, date, wz, cur.store, 'Adjustment requested ' + money_(a), [reason, note].filter(String).join(' — '));
@@ -319,7 +320,7 @@ function deskPending_(date) {
       reason: String(r[5]), note: String(r[6]), by: String(r[7]).replace(/ <.*$/, ''), at: r[8] instanceof Date ? r[8].getTime() : null }; });
 }
 function deskDecideAdj_(me, b) {
-  if (!me.isAdmin) return { ok: false, error: 'admin_only' };
+  if (!me.canApprove) return { ok: false, error: 'admin_only' };
   var sh = ss_().getSheetByName(ADJ_RULES.PENDING); if (!sh) return { ok: false, error: 'not_found' };
   var v = sh.getDataRange().getValues();
   for (var i = 1; i < v.length; i++) {
