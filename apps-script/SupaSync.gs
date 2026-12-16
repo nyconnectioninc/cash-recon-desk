@@ -7,7 +7,7 @@
  * Setup (once):
  *   1. Project Settings → Script properties (you add these yourself; never paste the service key into chat or code):
  *        SUPABASE_URL          https://<project-ref>.supabase.co
- *        SUPABASE_SERVICE_KEY  <service_role / secret key>
+ *        SUPABASE_SERVICE_KEY  <secret key (sb_secret_...)>
  *   2. Run supaSetup()  → creates two triggers: supaSyncRecent every 15 min, supaSyncAll nightly ~2 AM.
  *   3. Run supaSyncAll() once by hand for the first full backfill (re-runs itself if it nears the time limit).
  *
@@ -231,7 +231,8 @@ function supaConf_() {
 }
 
 function supaReq_(conf, method, path, body, extraHeaders) {
-  var headers = { apikey: conf.key, Authorization: 'Bearer ' + conf.key, 'Content-Profile': 'recon', 'Accept-Profile': 'recon' };
+  var headers = { apikey: conf.key, 'Content-Profile': 'recon', 'Accept-Profile': 'recon' };
+  if (/^eyJ/.test(conf.key)) headers.Authorization = 'Bearer ' + conf.key;   // legacy service_role JWT only; new sb_secret_ keys go on apikey alone
   Object.keys(extraHeaders || {}).forEach(function (k) { headers[k] = extraHeaders[k]; });
   var opt = { method: method, headers: headers, muteHttpExceptions: true, contentType: 'application/json' };
   if (body !== undefined) opt.payload = JSON.stringify(body);
