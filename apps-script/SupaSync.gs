@@ -351,3 +351,24 @@ function supaDryRun() {
   console.log(out.join('\n'));
   return out.join('\n');
 }
+
+/**
+ * Save the Supabase secret key without the Script-properties page (read-only past 50 properties).
+ * Run with the Control Sheet open: the prompt appears in the Sheet; the key goes straight to Script properties.
+ */
+function supaSetKey() {
+  var ui = SpreadsheetApp.getUi();
+  var r = ui.prompt('Supabase secret key',
+    'Paste the secret key (starts with sb_secret_). It is saved to this project\'s Script properties and is not shown again.',
+    ui.ButtonSet.OK_CANCEL);
+  if (r.getSelectedButton() !== ui.Button.OK) return;
+  var k = r.getResponseText().trim();
+  if (!/^(sb_secret_|eyJ)/.test(k)) { ui.alert('That doesn\'t look like a Supabase secret key, so nothing was saved.'); return; }
+  PropertiesService.getScriptProperties().setProperty('SUPABASE_SERVICE_KEY', k);
+  try {
+    supaReq_(supaConf_(), 'get', 'sync_log?select=id&limit=1');
+    ui.alert('Saved, and Supabase answered. You can close this.');
+  } catch (e) {
+    ui.alert('Saved, but the test call to Supabase failed: ' + String(e.message).slice(0, 200));
+  }
+}
