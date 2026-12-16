@@ -53,6 +53,7 @@ function desk2Route_(me, b) {
     case 'decide':      return desk2Decide_(me, b);
     case 'exportSheet': return desk2ExportSheet_(me, b);
     case 'directory':   return desk2Directory_(me);
+    case 'report':      return desk2Report_(me, b);
   }
   return null;
 }

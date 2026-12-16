@@ -208,6 +208,15 @@ h3{font-size:15px;margin:0;font-weight:650}
 .dir-r .st b{white-space:normal}
 @media (max-width:860px){.dir-r{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px 14px}.dir-r .st{grid-column:1/-1}}
 @media (max-width:520px){.dir-r{grid-template-columns:minmax(0,1fr)}}
+.rep-pick{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-bottom:12px}
+.rep-pick .tile{cursor:pointer}.rep-pick .lab{font-weight:600;color:var(--fg)}
+.rep-bar{flex-wrap:wrap;align-items:flex-end;gap:10px;margin-bottom:14px}
+.rep-in{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+.rep-in input{font:inherit;font-size:14px;color:var(--fg);background:var(--surface);border:1px solid var(--sep);border-radius:8px;padding:7px 9px}
+.rep-t .rep-foot{font-weight:700;background:var(--fill)}
+.rep-days{padding:4px 14px 10px 28px;background:var(--fill);font-size:13px}
+.rep-days div{display:grid;grid-template-columns:110px 1fr auto;gap:10px;padding:4px 0;border-bottom:1px solid var(--sep)}
+@media (max-width:860px){.rep-pick{grid-template-columns:repeat(2,minmax(0,1fr))}.rep-t .th{display:none}.rep-t .tr{grid-template-columns:minmax(0,1fr) auto !important}.rep-t .tr>span:not(:first-child):not(:last-child){display:none}}
 @media (max-width:1100px){.tiles.t6{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (max-width:640px){.tiles.t6{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .tiles.t4{grid-template-columns:repeat(4,minmax(0,1fr))}
@@ -539,7 +548,7 @@ function navItems(){
   const b=S.boot, open=(b&&b.carry?b.carry.length:0);
   const td=b&&S.date?(b.days.find(d=>d.date===S.date)||{}).open:0;
   const it=[["todo","To do",IC.todo,"var(--red)",td?String(td):""],["day","Daily recon",IC.day,"var(--accent)",""],["dms","DM board",IC.team,"var(--indigo)",""],["heat","Heatmap",IC.grid,"var(--orange)",""],["open","Still open",IC.open,"var(--red)",open?String(open):""],["safe","Safe tracker",IC.safe,"var(--orange)",""],
-    ["score","Scorecard",IC.score,"var(--purple)",""],["cal","Store calendar",IC.day,"var(--teal)",""],["stores","Stores",IC.store,"var(--green)",b?String(b.stores.length):""],["dir","Directory",IC.book,"var(--teal)",""],["export","Export",IC.export,"var(--faint)",""]];
+    ["score","Scorecard",IC.score,"var(--purple)",""],["cal","Store calendar",IC.day,"var(--teal)",""],["stores","Stores",IC.store,"var(--green)",b?String(b.stores.length):""],["dir","Directory",IC.book,"var(--teal)",""],["reports","Reports",IC.score,"var(--green)",""],["export","Export",IC.export,"var(--faint)",""]];
   if(S.me&&S.me.isAdmin) it.push(["team","People & access",IC.team,"var(--indigo)",b&&b.pendingRequests?String(b.pendingRequests):""]);
   return it;
 }
@@ -593,14 +602,14 @@ function openMenu(){ menuMode=true;
 function go(v){ S.view=v; render(); window.scrollTo(0,0);
   if(v==="team"){ if(!S.users) loadUsers(); loadReqs(); }
   if(v==="safe") loadSafe(); if(v==="score"&&!S.scoreData) loadScore(); if(v==="cal"&&!S.calData) loadCal();
-  if(v==="dms"&&S.dmN===7) loadDmRange(); if(v==="heat") loadHeat(); if(v==="dir") loadDir(); }
+  if(v==="dms"&&S.dmN===7) loadDmRange(); if(v==="heat") loadHeat(); if(v==="dir") loadDir(); if(v==="reports"&&!(S.rep&&S.rep.data)) runReport(); }
 
 function render(){
   if(!S.token){ renderLogin(); return; }
   renderShell(); if(!S.boot) return; renderSide();
   const m=$("main");
   m.innerHTML=`<div class="wrap">${mbar()}${S.boot.testMode&&S.me.isAdmin?`<div class="banner"><b>Test mode is on.</b> The daily alert email only goes to the admin + recon team. DMs aren't emailed yet.</div>`:""}${
-    ({todo:viewTodo,dms:viewDms,heat:viewHeat,store:viewStorePage,day:viewDay,open:viewOpen,stores:viewStores,dir:viewDir,team:viewPeople,safe:viewSafe,score:viewScore,cal:viewCal,export:viewExport}[S.view]||viewDay)()}</div>`;
+    ({todo:viewTodo,dms:viewDms,heat:viewHeat,store:viewStorePage,day:viewDay,open:viewOpen,stores:viewStores,dir:viewDir,reports:viewReports,team:viewPeople,safe:viewSafe,score:viewScore,cal:viewCal,export:viewExport}[S.view]||viewDay)()}</div>`;
   m.querySelectorAll("[data-mview]").forEach(x=>x.onclick=()=>go(x.dataset.mview));
   const mm=$("mmenu"); if(mm) mm.onclick=openMenu;
   bindView();
@@ -710,6 +719,108 @@ function viewStores(){
   <div class="tbl"><div class="th"><span>Store</span><span>DM</span><span class="r"></span><span class="r"></span><span class="r">Latest diff</span><span class="r">Latest status</span></div>
   ${st.map(s=>{ const r=idx[s.wz]; return `<button class="tr" data-store="${s.wz}"><span class="st"><b>${esc(s.name)}</b><small>${esc(s.wz)} · ${esc(s.company)}${s.active?"":" · not live"}</small></span><span class="dm">${esc(s.dm)}</span><span class="c-rq"></span><span class="c-br"></span>
     <span class="r num c-diff">${r?(Math.abs(r.finalDiff)<.005?"—":money(r.finalDiff,1)):""}</span><span class="cell-st">${r?pill(r):'<span class="pill p-none">—</span>'}</span></button>`; }).join("")||`<div class="empty"><b>No stores match</b></div>`}</div>`;
+}
+
+/* ---------- Reports ---------- */
+const REPS=[["ach","ACH tie-out","What Brinks sent to the bank"],["missing","Missing deposits","Open short / missing days by store"],["compare","RQ vs Brinks vs ACH","By company and store"],["newstores","New safes","First RQ vs first deposit"],["safe","Cash in safes","Opens the Safe tracker"]];
+function repState(){
+  if(!S.rep){ const last=S.boot&&S.boot.days[0]?S.boot.days[0].date:ymd(new Date()); S.rep={kind:"ach",from:last.slice(0,8)+"01",to:last,since:"2026-11-18",expected:"",by:"date",data:null,busy:false,open:{}}; }
+  return S.rep;
+}
+async function runReport(){
+  const R=repState(); R.busy=true; R.data=null; render();
+  const r=await api("report",{report:R.kind,from:R.from,to:R.to,since:R.since});
+  R.busy=false; if(r.ok) R.data=r; else toast(errText(r)); render();
+}
+function repTable(cols,rows,foot){
+  const g=`grid-template-columns:${cols.map(c=>c[2]||"minmax(0,1fr)").join(" ")};cursor:default`;
+  const cell=(c,v)=>`<span class="${c[3]?"num":""}" style="${c[3]?"text-align:right":""}">${v}</span>`;
+  return `<div class="tbl rep-t"><div class="th" style="${g}">${cols.map(c=>`<span style="${c[3]?"text-align:right":""}">${c[0]}</span>`).join("")}</div>
+  ${rows.map(r=>`<div class="tr" style="${g}" ${r._k?`data-repk="${esc(r._k)}"`:""}>${cols.map(c=>cell(c,c[1](r))).join("")}</div>${r._after||""}`).join("")}
+  ${foot?`<div class="tr rep-foot" style="${g}">${cols.map(c=>cell(c,c[1](foot))).join("")}</div>`:""}</div>`;
+}
+function repRows(R){
+  const d=R.data; if(!d) return null;
+  const m=v=>money(v), s=(v)=>`<b class="${v<-0.004?"neg":v>0.004?"pos":""}">${money(v,1)}</b>`;
+  const st=r=>`<span class="st"><b>${esc(r.store||r.key)}</b><small>${esc([r.wz,r.company,r.dm].filter(Boolean).join(" · "))}</small></span>`;
+  if(d.report==="ach"){
+    const by=R.by, key=by==="date"?"byDate":by==="company"?"byCompany":"byStore";
+    const first=by==="date"?["ACH date",r=>r.key==="Total"?"<b>Total</b>":dayLabel(r.key),"minmax(0,1.4fr)"]:by==="company"?["Company",r=>`<b>${esc(r.key)}</b>`,"minmax(0,1.6fr)"]:["Store",r=>r.key==="Total"?"<b>Total</b>":st(r),"minmax(0,1.8fr)"];
+    const cols=[first,["Items",r=>r.items.toLocaleString(),"70px",1],["Bag deposits",r=>m(r.credits),"minmax(0,1fr)",1],["Brinks adj.",r=>m(r.variance),"minmax(0,1fr)",1],["Total",r=>`<b>${m(r.total)}</b>`,"minmax(0,1fr)",1]];
+    return {cols,rows:d[key],foot:Object.assign({key:"Total"},d.total),xh:[first[0],"WZ","Company","Items","Bag deposits","Brinks adj.","Total"],x:d[key].concat([Object.assign({key:"Total"},d.total)]).map(r=>[r.key,r.wz||"",r.company||"",r.items,r.credits,r.variance,r.total])};
+  }
+  if(d.report==="missing"){
+    const cols=[["Store",st,"minmax(0,1.8fr)"],["Days",r=>r.count,"60px",1],["Oldest",r=>r.oldest?dayLabel(r.oldest):"","minmax(0,.9fr)"],["Last deposit",r=>r.never?'<span class="neg">never</span>':r.lastDeposit?dayLabel(r.lastDeposit):"—","minmax(0,.9fr)"],["RQ",r=>m(r.rq),"minmax(0,1fr)",1],["Gap",r=>s(r.gap),"minmax(0,1fr)",1]];
+    const rows=d.stores.map(r=>Object.assign({},r,{_k:r.wz,_after:R.open[r.wz]?`<div class="rep-days">${r.days.map(x=>`<div><span>${dayLabel(x.date)}</span><span class="num">RQ ${m(x.rq)} · Brinks ${m(x.brinks)}${x.adj?` · adj ${m(x.adj)}`:""}</span><b class="num neg">${money(x.gap,1)}</b></div>`).join("")}</div>`:""}));
+    const xr=[]; d.stores.forEach(r=>r.days.forEach(x=>xr.push([r.store,r.wz,r.company,r.dm,x.date,x.rq,x.brinks,x.adj,x.gap,x.status])));
+    return {cols,rows,foot:{store:"Total",count:d.days,oldest:"",rq:d.stores.reduce((a,r)=>a+r.rq,0),gap:d.total,never:false,lastDeposit:""},xh:["Store","WZ","Company","DM","Date","RQ","Brinks","Adj","Gap","Status"],x:xr};
+  }
+  if(d.report==="compare"){
+    const byS=R.by==="store", rows=byS?d.byStore:d.byCompany;
+    const cols=[byS?["Store",st,"minmax(0,1.8fr)"]:["Company",r=>`<b>${esc(r.key)}</b>`,"minmax(0,1.6fr)"],["RQ cash",r=>m(r.rq),"minmax(0,1fr)",1],["Brinks + adj",r=>m(r.brinks+r.adj),"minmax(0,1fr)",1],["ACH",r=>m(r.ach),"minmax(0,1fr)",1],["Deposit gap",r=>s(r.depGap),"minmax(0,1fr)",1],["ACH gap",r=>s(r.achGap),"minmax(0,1fr)",1]];
+    return {cols,rows,foot:Object.assign({key:"Total",store:"Total"},d.total),xh:[byS?"Store":"Company","WZ","RQ cash","Brinks","Adj","ACH","Deposit gap","ACH gap"],x:rows.concat([Object.assign({key:"Total"},d.total)]).map(r=>[r.store||r.key,r.wz||"",r.rq,r.brinks,r.adj,r.ach,r.depGap,r.achGap])};
+  }
+  if(d.report==="newstores"){
+    const cols=[["Store",st,"minmax(0,1.8fr)"],["First RQ",r=>r.firstRq?dayLabel(r.firstRq):"—","minmax(0,.9fr)"],["First deposit",r=>r.first?dayLabel(r.first):'<span class="neg">none yet</span>',"minmax(0,.9fr)"],["Days",r=>r.waitDays,"56px",1],["RQ since",r=>m(r.rqSince),"minmax(0,1fr)",1],["Deposited",r=>m(Math.max(r.deposited,r.ach)),"minmax(0,1fr)",1],["Gap",r=>s(r.gap),"minmax(0,1fr)",1]];
+    return {cols,rows:d.stores,xh:["Store","WZ","Company","DM","First RQ","First deposit","Days to first deposit","RQ since","Deposited (Brinks+adj)","ACH","Gap"],x:d.stores.map(r=>[r.store,r.wz,r.company,r.dm,r.firstRq,r.first,r.waitDays,r.rqSince,r.deposited,r.ach,r.gap])};
+  }
+}
+function viewReports(){
+  const R=repState(), d=R.data, t=repRows(R);
+  const range=R.kind!=="newstores";
+  const head=`<div class="top"><div><div class="eyebrow">REPORTS</div><h1>Reports</h1><p class="sub">Pick a report and dates. Everyone can run these; you only see the stores you have access to.</p></div></div>
+  <div class="rep-pick">${REPS.map(([k,l,sub])=>`<button class="tile" data-rep="${k}" aria-pressed="${R.kind===k}"><span class="lab">${l}</span><span class="meta">${sub}</span></button>`).join("")}</div>
+  <div class="toolbar rep-bar">
+    ${range?`<label class="rep-in">From<input type="date" id="rp-f" value="${R.from}"></label><label class="rep-in">To<input type="date" id="rp-t" value="${R.to}"></label>
+    <div class="quick">${[["Yesterday","y"],["Last 7 days","7"],["Month to date","mtd"],["Last month","lm"]].map(([l,k])=>`<button type="button" data-rq="${k}">${l}</button>`).join("")}</div>`
+    :`<label class="rep-in">Safes installed on or after<input type="date" id="rp-s" value="${R.since}"></label>`}
+    <button class="btn primary" id="rp-go">${R.busy?"Running…":"Run report"}</button>
+    ${t&&t.x.length?`<button class="btn" id="rp-x">Export to Excel</button>`:""}
+  </div>`;
+  if(R.busy) return head+`<div class="tbl"><div class="empty"><b>Running…</b>Reading the recon data.</div></div>`;
+  if(!d) return head+`<div class="tbl"><div class="empty"><b>Pick dates and run</b></div></div>`;
+  const tile=(lab,v,meta,c)=>`<div class="tile"><span class="lab"><span class="sw" style="background:${c}"></span>${lab}</span><span class="big num">${v}</span><span class="meta">${meta||""}</span></div>`;
+  let sum="", seg="";
+  if(d.report==="ach"){
+    const exp=Number(String(R.expected).replace(/[$,\s]/g,"")), has=R.expected!==""&&!isNaN(exp);
+    sum=`<div class="tiles t4">${tile("ACH received",money(d.total.total),`${d.total.items.toLocaleString()} items · ${dayLabel(d.from)} – ${dayLabel(d.to)}`,"var(--green)")}${tile("Bag deposits",money(d.total.credits),"provisional credits","var(--accent)")}${tile("Brinks adjustments",money(d.total.variance),"overage / shortage","var(--orange)")}
+    <div class="tile"><span class="lab"><span class="sw" style="background:var(--purple)"></span>Your expected total</span><input id="rp-e" inputmode="decimal" placeholder="e.g. 406,439" value="${esc(R.expected)}" aria-label="Expected ACH total" style="font-size:20px;font-weight:700;border:0;background:var(--fill);border-radius:8px;padding:6px 8px;width:100%;box-sizing:border-box"><span class="meta num">${has?`${money(d.total.total-exp,1)} vs expected`:"type a number to compare"}</span></div></div>`;
+    seg=`<div class="seg">${[["date","By date"],["company","By company"],["store","By store"]].map(([k,l])=>`<button data-rby="${k}" aria-pressed="${R.by===k}">${l}</button>`).join("")}</div>`;
+    if(d.unmatched) seg+=`<p class="fine">${d.unmatched} ACH line${d.unmatched===1?"":"s"} didn't match a store on the Store Map (shown under their Brinks location).</p>`;
+  } else if(d.report==="missing"){
+    sum=`<div class="tiles t4">${tile("Not deposited",money(d.total),"open short / missing days","var(--red)")}${tile("Stores",d.stores.length,"with an open gap","var(--orange)")}${tile("Days",d.days,"open store-days","var(--accent)")}${tile("Never deposited",d.stores.filter(x=>x.never).length,"no Brinks bag on record","var(--purple)")}</div>`;
+    seg=`<p class="fine">Tap a store to see each day. Days fixed with an adjustment or marked resolved are left out.</p>`;
+  } else if(d.report==="compare"){
+    sum=`<div class="tiles t4">${tile("RQ cash",money(d.total.rq),`${dayLabel(d.from)} – ${dayLabel(d.to)}`,"var(--accent)")}${tile("Brinks + adjustments",money(d.total.brinks+d.total.adj),`${money(d.total.depGap,1)} vs RQ`,"var(--green)")}${tile("ACH (by pickup day)",money(d.total.ach),`${money(d.total.achGap,1)} vs RQ`,"var(--purple)")}${tile("Stores",d.byStore.length,"in range","var(--orange)")}</div>`;
+    seg=`<div class="seg">${[["company","By company"],["store","By store"]].map(([k,l])=>`<button data-rby="${k}" aria-pressed="${(R.by==="store"?"store":"company")===k}">${l}</button>`).join("")}</div><p class="fine">ACH is matched by the day Brinks picked the cash up, so cash rung up near the end of the range may still be on its way.</p>`;
+  } else if(d.report==="newstores"){
+    sum=`<div class="tiles t4">${tile("Stores",d.stores.length,`first deposit on/after ${dayLabel(d.since)}`,"var(--accent)")}${tile("No deposit yet",d.never,"RQ cash but no bag or ACH","var(--red)")}${tile("RQ since",money(d.stores.reduce((a,r)=>a+r.rqSince,0)),"these stores","var(--green)")}${tile("Gap",money(d.stores.reduce((a,r)=>a+r.gap,0),1),"deposited − RQ","var(--orange)")}</div>`;
+    seg=`<p class="fine">"Days" counts from the date above to each store's first deposit (or to today if none yet).</p>`;
+  }
+  return head+sum+`<div style="margin:14px 0 8px;display:flex;flex-wrap:wrap;gap:10px;align-items:center">${seg}</div>`+(t.rows.length?repTable(t.cols,t.rows,t.foot):`<div class="tbl"><div class="empty"><b>Nothing to show</b>No rows for these dates.</div></div>`);
+}
+async function repExport(){
+  const R=repState(), t=repRows(R); if(!t) return;
+  if(!window.XLSX) await new Promise((ok,no)=>{ const s=document.createElement("script"); s.src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"; s.onload=ok; s.onerror=no; document.head.appendChild(s); });
+  const name=(REPS.find(x=>x[0]===R.kind)||[,"Report"])[1]+(R.kind==="newstores"?` since ${R.since}`:` ${R.from} to ${R.to}`);
+  const wb=XLSX.utils.book_new(), ws=XLSX.utils.aoa_to_sheet([t.xh].concat(t.x)); ws["!cols"]=t.xh.map((h,i)=>({wch:i?14:28}));
+  XLSX.utils.book_append_sheet(wb,ws,"Report"); XLSX.writeFile(wb,name.replace(/[\\/:*?"<>|]/g,"-")+".xlsx"); toast("Excel downloaded");
+}
+function bindReports(m){
+  const R=repState();
+  m.querySelectorAll("[data-rep]").forEach(x=>x.onclick=()=>{ const k=x.dataset.rep; if(k==="safe"){ go("safe"); return; } R.kind=k; R.by=k==="compare"?"company":"date"; runReport(); });
+  const rd=()=>{ if($("rp-f")) R.from=$("rp-f").value; if($("rp-t")) R.to=$("rp-t").value; if($("rp-s")) R.since=$("rp-s").value; };
+  ["rp-f","rp-t","rp-s"].forEach(id=>{ if($(id)) $(id).onchange=rd; });
+  m.querySelectorAll("[data-rq]").forEach(x=>x.onclick=()=>{
+    const last=S.boot&&S.boot.days[0]?S.boot.days[0].date:ymd(new Date()), k=x.dataset.rq;
+    if(k==="y"){ R.from=R.to=last; } else if(k==="7"){ R.to=last; R.from=addD(last,-6); } else if(k==="mtd"){ R.to=last; R.from=last.slice(0,8)+"01"; }
+    else { const f=addD(last.slice(0,8)+"01",-1); R.to=f; R.from=f.slice(0,8)+"01"; }
+    runReport(); });
+  if($("rp-go")) $("rp-go").onclick=()=>{ rd(); if(R.kind!=="newstores"&&(!R.from||!R.to||R.from>R.to)){ toast("Pick a valid date range"); return; } runReport(); };
+  if($("rp-x")) $("rp-x").onclick=repExport;
+  if($("rp-e")) $("rp-e").onchange=e=>{ R.expected=e.target.value; render(); };
+  m.querySelectorAll("[data-rby]").forEach(x=>x.onclick=()=>{ R.by=x.dataset.rby; render(); });
+  m.querySelectorAll("[data-repk]").forEach(x=>{ x.style.cursor="pointer"; x.onclick=()=>{ const k=x.dataset.repk; R.open[k]=!R.open[k]; render(); }; });
 }
 
 /* ---------- Directory ---------- */
@@ -1434,6 +1545,7 @@ function bindView(){
     xf.querySelectorAll("[data-xr]").forEach(b=>b.onclick=()=>{ readExp(); const last=S.boot.days[0]?S.boot.days[0].date:ymd(new Date()); S.exp.to=last;
       S.exp.from=b.dataset.xr==="mtd"?last.slice(0,8)+"01":addD(last,-Number(b.dataset.xr)); render(); }); }
   m.querySelectorAll("[data-dirby]").forEach(x=>x.onclick=()=>{ S.dirBy=x.dataset.dirby; render(); });
+  if(S.view==="reports") bindReports(m);
   if(S.view==="team") bindPeople();
   bindV3();
   if(S.view==="stores"&&S.boot.days[0]&&!S.days[S.boot.days[0].date]) loadDay(S.boot.days[0].date).then(()=>{ S.view="stores"; render(); });
