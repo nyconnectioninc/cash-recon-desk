@@ -116,6 +116,10 @@ function supaRun_(mode) {
       if (mode === 'all' && i === SUPA_TABS.length - 1) {
         props.deleteProperty('SUPA_RESUME_AT');
         out.push(supaCheck_(conf, ss));
+        try {   // keep sync_log small (free-plan friendly): 30 days is plenty for troubleshooting
+          var old = new Date(Date.now() - 30 * 864e5).toISOString();
+          supaReq_(conf, 'delete', 'sync_log?at=lt.' + encodeURIComponent(old), undefined, { Prefer: 'return=minimal' });
+        } catch (e) { console.log('sync_log trim failed: ' + e.message); }
       }
     }
   } catch (e) {
