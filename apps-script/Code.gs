@@ -58,6 +58,8 @@ function onOpen() {
     .addSeparator()
     .addItem('Set up tabs', 'setupTabs')
     .addItem('Install daily triggers', 'installTriggers')
+    .addSeparator()
+    .addItem('Set Supabase key…', 'supaSetKey')
     .addToUi();
 }
 
