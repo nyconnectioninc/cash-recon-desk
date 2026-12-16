@@ -51,6 +51,7 @@ function deskTabValuesDb_(name) {
   if (s) return JSON.parse(s);
   try {
     var rows = deskSupaAll_(DESK_SRC_CACHE_.conf, def.table + '?select=' + def.cols.map(function (x) { return x[1]; }).join(',') + '&order=' + def.key.join(','));
+    if (!rows.length) return null;                                    // table not filled yet → Sheet
     var v = [def.cols.map(function (x) { return x[0]; })].concat(rows.map(function (o) {
       return def.cols.map(function (x) {
         var val = o[x[1]];
