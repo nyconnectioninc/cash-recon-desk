@@ -88,6 +88,7 @@ function promptReconDate() {
 function runDaily() {
   if (!engineBegin_()) return;            // another engine run is still going
   try {
+    try { sheetOutboxFlush_(); } catch (eOut) { console.log('outbox flush: ' + eOut.message); }   // dashboard edits into the Sheet before recon reads it
     var tz = Session.getScriptTimeZone();
     var now = new Date();
     var hour = Number(Utilities.formatDate(now, tz, 'H'));

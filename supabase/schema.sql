@@ -250,3 +250,22 @@ grant usage on schema recon to anon, authenticated, service_role;
 grant all on all tables in schema recon to service_role;
 grant all on all sequences in schema recon to service_role;
 alter default privileges in schema recon grant all on tables to service_role;
+
+-- Phase 2/3 additions (applied 2026-12-15)
+create or replace view recon.store_firsts with (security_invoker = true) as
+ select wz, min(date) filter (where rq > 0) as first_rq, min(date) filter (where brinks > 0) as first_dep,
+        max(date) filter (where brinks > 0) as last_dep
+ from recon.daily_log group by wz;
+create or replace view recon.ach_first_credit with (security_invoker = true) as
+ select location_name, min(business_day) as first_bday
+ from recon.ach_raw where activity ilike '%provisional%' group by location_name;
+grant select on recon.store_firsts, recon.ach_first_credit to service_role;
+-- Dashboard edits saved to Supabase first, queued here until written into the Sheet (WriteFirst.gs)
+create table if not exists recon.sheet_outbox (
+ id bigint generated always as identity primary key, created_at timestamptz not null default now(),
+ kind text not null, key text not null, payload jsonb not null, done_at timestamptz, attempts int not null default 0, error text
+);
+create index if not exists sheet_outbox_pending on recon.sheet_outbox (id) where done_at is null;
+alter table recon.sheet_outbox enable row level security;
+grant all on recon.sheet_outbox to service_role;
+grant all on all sequences in schema recon to service_role;

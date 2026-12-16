@@ -261,7 +261,7 @@ var ADJ_RULES = { NOTE_OVER: 100, SPLIT_OVER: 500, APPROVAL_OVER: 1000, PENDING:
  *  - use_split:     |adj| > $500 or a "late / drop / combined" reason — money for other days    → confirm (ack "split")
  *  - pending:       non-admin |adj| > $1,000 goes to Pending_Adjustments for an admin to approve
  */
-function deskSaveAdj_(me, b, approved) {
+function deskSaveAdjSheet_(me, b, approved) {   // Sheet-first path; deskSaveAdj_ (WriteFirst.gs) chooses
   if (!me.canEdit) return { ok: false, error: 'read_only' };
   var date = String(b.date || ''), wz = String(b.wz || ''), ack = b.ack || [];
   var adj = b.adj === '' || b.adj === null || b.adj === undefined ? '' : Number(b.adj);

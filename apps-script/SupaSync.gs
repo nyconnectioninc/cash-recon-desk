@@ -110,6 +110,8 @@ function supaRun_(mode) {
   }
   try {
     var conf = supaConf_(), ss = ss_();
+    try { out.push('outbox: ' + sheetOutboxFlush_()); } catch (eF) { out.push('outbox: ' + eF.message); }   // dashboard edits reach the Sheet first
+    var pendingKeys = sheetOutboxPendingKeys_(conf);
     var start = mode === 'all' ? Number(props.getProperty('SUPA_RESUME_AT') || 0) : 0;
     if (mode === 'all') supaDropResumeTrigger_(props);
     for (var i = start; i < SUPA_TABS.length; i++) {
@@ -119,7 +121,7 @@ function supaRun_(mode) {
         out.push('paused before ' + SUPA_TABS[i].tab);
         break;
       }
-      out.push(supaSyncTab_(conf, ss, SUPA_TABS[i], mode, props));
+      out.push(supaSyncTab_(conf, ss, SUPA_TABS[i], mode, props, pendingKeys));
       if (mode === 'all' && i === SUPA_TABS.length - 1) {
         props.deleteProperty('SUPA_RESUME_AT');
         finished = true;
@@ -144,7 +146,7 @@ function supaRun_(mode) {
   return msg;
 }
 
-function supaSyncTab_(conf, ss, def, mode, props) {
+function supaSyncTab_(conf, ss, def, mode, props, pendingKeys) {
   var t0 = Date.now(), sh = ss.getSheetByName(def.tab);
   if (!sh) return def.tab + ': no tab';
   var last = sh.getLastRow(), progKey = 'SUPA_ROWS_' + def.table;
@@ -169,6 +171,11 @@ function supaSyncTab_(conf, ss, def, mode, props) {
       hashes.push(h);
       if (full || old[i / size] !== h) sent = sent.concat(part);
     }
+  }
+  if (def.table === 'daily_log' && pendingKeys) {   // never copy the Sheet's older version over an edit still on its way to the Sheet
+    var held = 0;
+    sent = sent.filter(function (r) { var k = pendingKeys[r.date + '|' + r.wz]; if (k) held++; return !k; });
+    if (held) hashes = [];                              // re-check those blocks next run
   }
   supaUpsert_(conf, def, sent);
   if (def.mode === 'window') props.setProperty(hashKey, JSON.stringify(hashes));   // only after the upload succeeded
