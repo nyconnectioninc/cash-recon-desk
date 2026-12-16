@@ -29,7 +29,8 @@ var SUPA_TABS = [
     ['DM', 'dm', 't'], ['DM Email', 'dm_email', 't'], ['Active', 'active', 'b'], ['Notes', 'notes', 't'],
     ['Store Manager', 'sm', 't'], ['SM Email', 'sm_email', 't'], ['Brinks Store ID', 'brinks_store_id', 't'],
     ['Brinks Location Name', 'brinks_location', 't'], ['WZ Match', 'wz_match', 't'], ['RQ Code', 'rq_code', 't'],
-    ['Pickup Days', 'pickup_days', 't'], ['Safe Limit', 'safe_limit', 'n'], ['Deposits At', 'deposits_at', 't']] },
+    ['Pickup Days', 'pickup_days', 't'], ['Safe Limit', 'safe_limit', 'n'], ['Deposits At', 'deposits_at', 't'],
+    ['SM Phone', 'sm_phone', 't'], ['DM Phone', 'dm_phone', 't']] },
   { tab: 'Daily_Log', table: 'daily_log', key: ['date', 'wz'], mode: 'window', dateCol: 'date', cols: [
     ['Date', 'date', 'd'], ['WZ #', 'wz', 't'], ['Store', 'store', 't'], ['Company', 'company', 't'], ['DM', 'dm', 't'],
     ['RQ Deposit', 'rq', 'n'], ['Brinks Declared', 'brinks', 'n'], ['Difference', 'diff', 'n'], ['Status', 'status', 't'],

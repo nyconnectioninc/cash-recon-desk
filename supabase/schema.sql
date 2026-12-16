@@ -269,3 +269,7 @@ create index if not exists sheet_outbox_pending on recon.sheet_outbox (id) where
 alter table recon.sheet_outbox enable row level security;
 grant all on recon.sheet_outbox to service_role;
 grant all on all sequences in schema recon to service_role;
+
+-- Directory phone numbers (2026-12-16)
+alter table recon.stores add column if not exists sm_phone text;
+alter table recon.stores add column if not exists dm_phone text;

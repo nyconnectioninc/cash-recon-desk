@@ -79,7 +79,7 @@ function deskJson_(o) { return ContentService.createTextOutput(JSON.stringify(o)
 function deskEmail_(e) { return String(e || '').trim().toLowerCase(); }
 function deskTrue_(v) { return v === true || /^(true|yes|y|1)$/i.test(String(v).trim()); }
 
-function deskFindUser_(email) {
+function deskFindUserSheet_(email) {   // Sheet path; deskFindUser_ (WriteFirst.gs) chooses
   var v = DESK_REQ_ ? deskTabValues_(DESK.USERS) : (ss_().getSheetByName(DESK.USERS) ? ss_().getSheetByName(DESK.USERS).getDataRange().getValues() : null);
   if (!v) return null;
   for (var i = 1; i < v.length; i++) {
@@ -346,7 +346,7 @@ function deskLog_(me, date, wz, store, change, detail) {
 }
 
 /* ---------- team access (Admin) ---------- */
-function deskUsers_(me) {
+function deskUsersSheet_(me) {   // Sheet path
   if (!me.isAdmin) return { ok: false, error: 'admin_only' };
   var v = ss_().getSheetByName(DESK.USERS).getDataRange().getValues().slice(1).filter(function (r) { return r[0]; });
   return { ok: true, roles: DESK_ROLES, users: v.map(function (r) {
@@ -354,7 +354,7 @@ function deskUsers_(me) {
   }) };
 }
 
-function deskSaveUser_(me, b) {
+function deskSaveUserSheet_(me, b) {   // Sheet path; deskSaveUser_ (WriteFirst.gs) chooses
   if (!me.isAdmin) return { ok: false, error: 'admin_only' };
   var email = deskEmail_(b.email);
   if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email)) return { ok: false, error: 'bad_email' };
@@ -364,12 +364,12 @@ function deskSaveUser_(me, b) {
   var row = [email, String(b.name || '').slice(0, 80), role, String(b.scope || '').slice(0, 300), b.active !== false];
   var firstEmpty = -1;
   for (var i = 1; i < v.length; i++) {
-    if (deskEmail_(v[i][0]) === email) { sh.getRange(i + 1, 1, 1, 5).setValues([row]); deskLog_(me, '', '', '', 'User updated', email + ' · ' + role); return deskUsers_(me); }
+    if (deskEmail_(v[i][0]) === email) { sh.getRange(i + 1, 1, 1, 5).setValues([row]); deskLog_(me, '', '', '', 'User updated', email + ' · ' + role); return deskUsersSheet_(me); }
     if (firstEmpty < 0 && !String(v[i][0]).trim()) firstEmpty = i + 1;
   }
   sh.getRange(firstEmpty > 0 ? firstEmpty : sh.getLastRow() + 1, 1, 1, 6).setValues([row.concat([new Date()])]);
   deskLog_(me, '', '', '', 'User added', email + ' · ' + role);
-  return deskUsers_(me);
+  return deskUsersSheet_(me);
 }
 
 /** Editor-only check: what an Admin and a DM would see. Select deskSelfTest → Run. */

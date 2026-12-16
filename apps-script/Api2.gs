@@ -53,6 +53,7 @@ function desk2Route_(me, b) {
     case 'decide':      return desk2Decide_(me, b);
     case 'exportSheet': return desk2ExportSheet_(me, b);
     case 'directory':   return desk2Directory_(me);
+    case 'saveContacts': return desk2SaveContacts_(me, b);
     case 'report':      return desk2Report_(me, b);
   }
   return null;
@@ -188,9 +189,7 @@ function brinksBackfill() {
 
 function desk2Safe_(me) {
   var sc = deskScope_(me), cfg = getCfg_(), limitAll = Number(cfg.SAFE_LIMIT) || 5000, now = Date.now();
-  var mapRows = ss_().getSheetByName(TABS.MAP).getDataRange().getValues(), h = mapRows[0].map(String);
-  var iW = h.indexOf('WZ Store ID'), iL = h.indexOf('Safe Limit'), lim = {};
-  mapRows.slice(1).forEach(function (r) { var w = String(r[iW]).trim(); if (w && iL >= 0) lim[w] = Number(r[iL]) || 0; });
+  var lim = desk2SafeLimits_();
   // one safe per Brinks Store ID (stores sharing an ID are shown together)
   var safes = {};
   Object.keys(sc.allowed).forEach(function (w) {
@@ -252,7 +251,7 @@ function desk2Safe_(me) {
     lastReport: (function () { var r = pickRows; return r.length ? r[r.length - 1][5] instanceof Date ? r[r.length - 1][5].getTime() : null : null; })() };
 }
 
-function desk2SaveStore_(me, b) {
+function desk2SaveStoreSheet_(me, b) {   // Sheet path; desk2SaveStore_ (WriteFirst.gs) chooses
   if (!me.isAdmin) return { ok: false, error: 'admin_only' };
   var sh = ss_().getSheetByName(TABS.MAP), cL = desk2MapCol_('Safe Limit');
   var v = sh.getDataRange().getValues(), h = v[0].map(String), iW = h.indexOf('WZ Store ID'), iB = h.indexOf('Brinks Store ID'), n = 0;
@@ -467,15 +466,4 @@ function desk2SelfTest() {
 }
 
 
-/** Contact directory: every store's DM and store manager(s), for any signed-in user. Quiet stores are left out for non-admins. */
-function desk2Directory_(me) {
-  var map = loadStoreMap_().byWZ, cfg = getCfg_();
-  var quiet = String(cfg.QUIET_STORES || '').toUpperCase().split(/[,;\s]+/).filter(String);
-  var list = Object.keys(map).filter(function (w) { return me.isAdmin || quiet.indexOf(w.toUpperCase()) < 0; }).map(function (w) {
-    var s = map[w];
-    return { wz: w, name: String(s.name || w), company: String(s.company || ''), dm: String(s.dm || ''), dmEmail: String(s.dmEmail || ''),
-      sm: String(s.sm || ''), smEmail: String(s.smEmail || ''), active: !!s.active };
-  });
-  list.sort(function (x, y) { return x.name.localeCompare(y.name); });
-  return { ok: true, stores: list };
-}
+/* Contact directory: desk2Directory_ moved to WriteFirst.gs (reads the database, includes phones). */

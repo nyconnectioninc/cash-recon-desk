@@ -138,6 +138,10 @@ function sheetOutboxFlush_() {
             if (it.kind === 'lock_del') lk.deleteRow(z + 1); else there = true;
           }
           if (it.kind === 'lock_add' && !there) lk.appendRow([it.payload.date, it.payload.by, new Date(it.payload.at)]);
+        } else if (it.kind === 'store_set') {
+          deskSheetStoreSet_(it.payload.wz, it.payload.set);
+        } else if (it.kind === 'user_set') {
+          deskSheetUserSet_(it.payload.row);
         } else throw new Error('unknown kind ' + it.kind);
         if (it.payload.activity) { var a = it.payload.activity.slice(); a[0] = new Date(a[0]); actRows.push(a); }
         done.push(it.id);
@@ -178,13 +182,15 @@ function sheetOutboxKick_() {
 /** Rows with edits still waiting for the Sheet, by table — the Sheet→DB sync must not overwrite or delete them.
  *  { daily_log: {'date|wz':1}, deposit_allocations: {id:1}, pending_adjustments: {id:1} } */
 function sheetOutboxPendingKeys_(conf) {
-  var out = { daily_log: {}, deposit_allocations: {}, pending_adjustments: {}, day_locks: {} };
+  var out = { daily_log: {}, deposit_allocations: {}, pending_adjustments: {}, day_locks: {}, stores: {}, users: {} };
   try {
     (supaReq_(conf, 'get', 'sheet_outbox?done_at=is.null&select=kind,key&limit=5000') || []).forEach(function (r) {
       if (r.kind === 'log_user' || r.kind === 'log_set') out.daily_log[r.key] = 1;
       else if (r.kind === 'alloc_add' || r.kind === 'alloc_undo') out.deposit_allocations[String(r.key).split('|')[0]] = 1;
       else if (r.kind === 'pending_status') out.pending_adjustments[r.key] = 1;
       else if (r.kind === 'lock_add' || r.kind === 'lock_del') out.day_locks[r.key] = 1;
+      else if (r.kind === 'store_set') out.stores[r.key] = 1;
+      else if (r.kind === 'user_set') out.users[r.key] = 1;
     });
   } catch (e) { out.failed = true; }
   return out;
@@ -195,6 +201,8 @@ function sheetOutboxRowKey_(table, r) {
   if (table === 'daily_log') return r.date + '|' + r.wz;
   if (table === 'deposit_allocations' || table === 'pending_adjustments') return String(r.id);
   if (table === 'day_locks') return String(r.date);
+  if (table === 'stores') return String(r.wz);
+  if (table === 'users') return String(r.email || '').toLowerCase();
   return null;
 }
 
@@ -413,4 +421,190 @@ function desk2LockDb_(me, date, lockIt, conf) {
     sheetOutboxKick_();
   }
   return { ok: true, locks: desk2Locks_() };
+}
+
+/* ================= Phase 3, step 4: directory contacts, safe limits, team access ================= */
+
+var DESK_CONTACT_COLS_ = { sm: ['Store Manager', 'sm'], smEmail: ['SM Email', 'sm_email'], smPhone: ['SM Phone', 'sm_phone'],
+  dm: ['DM', 'dm'], dmEmail: ['DM Email', 'dm_email'], dmPhone: ['DM Phone', 'dm_phone'] };
+
+/** US numbers → (631) 339-0009; several numbers stay comma-separated; anything else is kept as typed. */
+function deskPhone_(raw) {
+  return String(raw || '').split(/\s*[,;\/]\s*/).map(function (p) {
+    var d = p.replace(/\D/g, ''); if (d.length === 11 && d[0] === '1') d = d.slice(1);
+    return d.length === 10 ? '(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + '-' + d.slice(6) : p.trim();
+  }).filter(String).join(', ');
+}
+
+/** Directory from the database (Store Map in the Sheet when the database copy isn't current). */
+function desk2Directory_(me) {
+  var cfg = getCfg_(), quiet = String(cfg.QUIET_STORES || '').toUpperCase().split(/[,;\s]+/).filter(String), list = null, src = deskSrc_();
+  if (src.db) try {
+    list = deskSupaAll_(src.conf, 'stores?select=wz,store_name,company,dm,dm_email,dm_phone,sm,sm_email,sm_phone,active&order=wz').map(function (o) {
+      return { wz: o.wz, name: String(o.store_name || o.wz), company: String(o.company || ''), dm: String(o.dm || ''), dmEmail: String(o.dm_email || ''),
+        dmPhone: String(o.dm_phone || ''), sm: String(o.sm || ''), smEmail: String(o.sm_email || ''), smPhone: String(o.sm_phone || ''), active: !!o.active };
+    });
+  } catch (e) { list = null; }
+  if (!list) {
+    var v = ss_().getSheetByName(TABS.MAP).getDataRange().getValues(), h = v[0].map(String), c = function (n) { var i = h.indexOf(n); return function (r) { return i < 0 ? '' : String(r[i]).trim(); }; };
+    var W = c('WZ Store ID'), N = c('Store Name'), B = c('Brand'), D = c('DM'), DE = c('DM Email'), DP = c('DM Phone'), S = c('Store Manager'), SE = c('SM Email'), SP = c('SM Phone'), A = c('Active');
+    list = v.slice(1).filter(function (r) { return W(r); }).map(function (r) {
+      return { wz: W(r), name: N(r) || W(r), company: B(r), dm: D(r), dmEmail: DE(r), dmPhone: DP(r), sm: S(r), smEmail: SE(r), smPhone: SP(r), active: A(r).toUpperCase() === 'Y' };
+    });
+  }
+  list = list.filter(function (s) { return me.isAdmin || quiet.indexOf(String(s.wz).toUpperCase()) < 0; });
+  list.sort(function (x, y) { return x.name.localeCompare(y.name); });
+  return { ok: true, stores: list, canEdit: !!me.canEdit };
+}
+
+/** Save contacts for one store (b.wz) or for every store of one DM (b.dmGroup = the DM name as it is now). */
+function desk2SaveContacts_(me, b) {
+  if (!me.canEdit) return { ok: false, error: 'read_only' };
+  var f = b.fields || {}, set = {}, patch = {}, n = 0;
+  Object.keys(DESK_CONTACT_COLS_).forEach(function (k) {
+    if (f[k] === undefined) return;
+    if (b.dmGroup && !/^dm/.test(k)) return;                 // a DM edit only touches DM columns
+    var val = String(f[k] || '').trim().slice(0, 300);
+    if (/Phone$/.test(k)) val = deskPhone_(val);
+    if (/Email$/.test(k)) val = val.toLowerCase().replace(/\s*[,;]\s*/g, ', ');
+    set[DESK_CONTACT_COLS_[k][0]] = val; patch[DESK_CONTACT_COLS_[k][1]] = val || null; n++;
+  });
+  if (!n) return { ok: false, error: 'nothing_to_save' };
+  var bad = String(f.smEmail || '') + ',' + String(f.dmEmail || '');
+  if (bad.split(/\s*,\s*/).some(function (e) { return e && !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(e); })) return { ok: false, error: 'bad_email' };
+  var filter = b.dmGroup ? 'dm=eq.' + encodeURIComponent(String(b.dmGroup)) : 'wz=eq.' + encodeURIComponent(String(b.wz || ''));
+  if (!b.dmGroup && !b.wz) return { ok: false, error: 'not_found' };
+  var label = b.dmGroup ? 'DM contact' : 'Store contacts', detail = Object.keys(set).map(function (k) { return k + ': ' + (set[k] || '—'); }).join(' · ');
+  var src = deskSrc_();
+  if (src.db) {
+    try {
+      var now = new Date().toISOString(); patch.synced_at = now;
+      var upd = supaReq_(src.conf, 'patch', 'stores?' + filter, patch, { Prefer: 'return=representation' });
+      if (!upd || !upd.length) return { ok: false, error: 'not_found' };
+      var out = upd.map(function (r) { return { kind: 'store_set', key: r.wz, payload: { wz: r.wz, set: set } }; });
+      out[0].payload.activity = [now, me.name + ' <' + me.email + '>', '', b.dmGroup ? '' : String(b.wz), b.dmGroup ? String(b.dmGroup) + ' (' + upd.length + ' stores)' : String(upd[0].store_name || ''), label, detail.slice(0, 500)];
+      supaReq_(src.conf, 'post', 'sheet_outbox', out, { Prefer: 'return=minimal' });
+      sheetOutboxKick_(); deskTabCacheClear_();
+      return desk2Directory_(me);
+    } catch (e) { console.log('DB contacts failed, using Sheet: ' + e.message); }
+  }
+  return deskViaSheet_(function () {
+    var v = ss_().getSheetByName(TABS.MAP).getDataRange().getValues(), h = v[0].map(String), iW = h.indexOf('WZ Store ID'), iD = h.indexOf('DM'), hit = 0;
+    for (var i = 1; i < v.length; i++) {
+      var match = b.dmGroup ? String(v[i][iD]).trim() === String(b.dmGroup) : String(v[i][iW]).trim() === String(b.wz);
+      if (match) { deskSheetStoreSet_(String(v[i][iW]).trim(), set); hit++; }
+    }
+    if (!hit) return { ok: false, error: 'not_found' };
+    deskLog_(me, '', b.dmGroup ? '' : String(b.wz), b.dmGroup ? String(b.dmGroup) : '', label, detail);
+    deskTabCacheClear_();
+    return desk2Directory_(me);
+  });
+}
+
+/** Write named Store Map columns for one WZ row (adds a missing column; phone columns are plain text). */
+function deskSheetStoreSet_(wz, set) {
+  var sh = ss_().getSheetByName(TABS.MAP), v = sh.getDataRange().getValues(), h = v[0].map(String), iW = h.indexOf('WZ Store ID'), row = -1;
+  for (var i = 1; i < v.length; i++) if (String(v[i][iW]).trim() === wz) { row = i + 1; break; }
+  if (row < 0) throw new Error('store ' + wz + ' not in Store Map');
+  Object.keys(set).forEach(function (name) {
+    var col = desk2MapCol_(name);
+    if (/Phone$/.test(name)) sh.getRange(2, col, Math.max(sh.getMaxRows() - 1, 1), 1).setNumberFormat('@');
+    sh.getRange(row, col).setValue(set[name] === null ? '' : set[name]);
+  });
+}
+
+/* ---------- safe limits ---------- */
+function desk2SaveStore_(me, b) {
+  if (!me.isAdmin) return { ok: false, error: 'admin_only' };
+  var src = deskSrc_(), val = b.safeLimit === '' || b.safeLimit == null ? '' : Number(b.safeLimit) || '';
+  if (src.db) {
+    try {
+      var id = encodeURIComponent(String(b.id)), now = new Date().toISOString();
+      var upd = supaReq_(src.conf, 'patch', 'stores?or=(brinks_store_id.eq.' + id + ',wz.eq.' + id + ')', { safe_limit: val === '' ? null : val, synced_at: now }, { Prefer: 'return=representation' });
+      if (!upd || !upd.length) return { ok: false, error: 'not_found' };
+      var out = upd.map(function (r) { return { kind: 'store_set', key: r.wz, payload: { wz: r.wz, set: { 'Safe Limit': val } } }; });
+      out[0].payload.activity = [now, me.name + ' <' + me.email + '>', '', String(b.id), '', 'Safe limit', String(val || 'default')];
+      supaReq_(src.conf, 'post', 'sheet_outbox', out, { Prefer: 'return=minimal' });
+      sheetOutboxKick_(); deskTabCacheClear_();
+      return desk2Safe_(me);
+    } catch (e) { console.log('DB safe limit failed, using Sheet: ' + e.message); }
+  }
+  return deskViaSheet_(function () { return desk2SaveStoreSheet_(me, b); });
+}
+
+/** Safe limits by WZ — database when current (so a just-saved limit shows), else the Sheet. */
+function desk2SafeLimits_() {
+  var src = deskSrc_(), lim = {};
+  if (src.db) try {
+    deskSupaAll_(src.conf, 'stores?select=wz,safe_limit').forEach(function (o) { lim[o.wz] = Number(o.safe_limit) || 0; });
+    return lim;
+  } catch (e) {}
+  var mapRows = ss_().getSheetByName(TABS.MAP).getDataRange().getValues(), h = mapRows[0].map(String), iW = h.indexOf('WZ Store ID'), iL = h.indexOf('Safe Limit');
+  mapRows.slice(1).forEach(function (r) { var w = String(r[iW]).trim(); if (w && iL >= 0) lim[w] = Number(r[iL]) || 0; });
+  return lim;
+}
+
+/* ---------- team access ---------- */
+function deskUserFromRow_(email, name, role, scope, active, canReopen, canApprove) {
+  if (!active) return null;
+  role = DESK_ROLES.indexOf(String(role).trim()) >= 0 ? String(role).trim() : 'Store Viewer';
+  return { email: email, name: String(name || email.split('@')[0]), role: role, scope: String(scope || '').trim(),
+    canEdit: role === 'Admin' || role === 'Editor', isAdmin: role === 'Admin',
+    canReopen: role === 'Admin' || (role === 'Editor' && !!canReopen), canApprove: role === 'Admin' || (role === 'Editor' && !!canApprove) };
+}
+
+/** Sign-in check: the database's users table when current (instant after an edit), else the Users tab. */
+function deskFindUser_(email) {
+  var src = deskSrc_();
+  if (src.db) try {
+    var got = supaReq_(src.conf, 'get', 'users?email=eq.' + encodeURIComponent(email) + '&select=*');
+    if (got && got.length) { var o = got[0]; return deskUserFromRow_(email, o.name, o.role, o.scope, o.active, o.can_reopen, o.can_approve); }
+    return null;
+  } catch (e) { console.log('user lookup from DB failed: ' + e.message); }
+  return deskFindUserSheet_(email);
+}
+
+function deskUsers_(me) {
+  if (!me.isAdmin) return { ok: false, error: 'admin_only' };
+  var src = deskSrc_(), users = null;
+  if (src.db) try {
+    users = deskSupaAll_(src.conf, 'users?select=email,name,role,scope,active,added&order=added.asc.nullsfirst').map(function (o) {
+      return { email: deskEmail_(o.email), name: String(o.name || ''), role: String(o.role || ''), scope: String(o.scope || ''), active: !!o.active };
+    });
+  } catch (e) { users = null; }
+  if (!users) return deskUsersSheet_(me);
+  return { ok: true, roles: DESK_ROLES, users: users };
+}
+
+function deskSaveUser_(me, b) {
+  if (!me.isAdmin) return { ok: false, error: 'admin_only' };
+  var email = deskEmail_(b.email);
+  if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email)) return { ok: false, error: 'bad_email' };
+  var role = DESK_ROLES.indexOf(b.role) >= 0 ? b.role : 'Store Viewer';
+  if (email === me.email && (b.active === false || role !== 'Admin')) return { ok: false, error: 'cant_remove_self' };
+  var src = deskSrc_();
+  if (src.db) {
+    try {
+      var now = new Date().toISOString(), name = String(b.name || '').slice(0, 80), scope = String(b.scope || '').slice(0, 300), active = b.active !== false;
+      var had = supaReq_(src.conf, 'get', 'users?email=eq.' + encodeURIComponent(email) + '&select=email,added');
+      var row = { email: email, name: name, role: role, scope: scope, active: active, synced_at: now };
+      if (!had.length) row.added = now;
+      supaReq_(src.conf, 'post', 'users?on_conflict=email', [row], { Prefer: 'resolution=merge-duplicates,return=minimal' });
+      supaReq_(src.conf, 'post', 'sheet_outbox', [{ kind: 'user_set', key: email, payload: { row: [email, name, role, scope, active, had.length ? null : now],
+        activity: [now, me.name + ' <' + me.email + '>', '', '', '', had.length ? 'User updated' : 'User added', email + ' · ' + role] } }], { Prefer: 'return=minimal' });
+      sheetOutboxKick_(); deskTabCacheClear_();
+      return deskUsers_(me);
+    } catch (e) { console.log('DB save user failed, using Sheet: ' + e.message); }
+  }
+  return deskViaSheet_(function () { return deskSaveUserSheet_(me, b); });
+}
+
+/** Users tab: update columns A:E for the email (and F "Added" for a new row). */
+function deskSheetUserSet_(row) {
+  var sh = ss_().getSheetByName(DESK.USERS), v = sh.getDataRange().getValues(), firstEmpty = -1;
+  for (var i = 1; i < v.length; i++) {
+    if (deskEmail_(v[i][0]) === row[0]) { sh.getRange(i + 1, 1, 1, 5).setValues([row.slice(0, 5)]); return; }
+    if (firstEmpty < 0 && !String(v[i][0]).trim()) firstEmpty = i + 1;
+  }
+  sh.getRange(firstEmpty > 0 ? firstEmpty : sh.getLastRow() + 1, 1, 1, 6).setValues([row.slice(0, 5).concat([row[5] ? new Date(row[5]) : new Date()])]);
 }

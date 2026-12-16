@@ -206,6 +206,11 @@ h3{font-size:15px;margin:0;font-weight:650}
 .dir-h{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) minmax(0,1.3fr)}
 .dir-r{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) minmax(0,1.3fr);gap:14px;align-items:start;padding:10px 14px;border-top:1px solid var(--sep)}
 .dir-r .st b{white-space:normal}
+.dir-ph{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:3px;font-size:12px}
+.dir-act{display:inline-flex;align-items:center;min-height:30px;padding:0 12px;border-radius:999px;background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent);font-weight:600;font-size:12px;text-decoration:none}
+.dir-act:active{opacity:.7}
+.dir-edit{display:inline-block;margin-top:6px;border:1px solid var(--sep);background:transparent;color:var(--accent);border-radius:999px;padding:3px 12px;font-size:12px;font-weight:600;cursor:pointer}
+.dir-r .st .dir-edit{display:table}
 @media (max-width:860px){.dir-r{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px 14px}.dir-r .st{grid-column:1/-1}}
 @media (max-width:520px){.dir-r{grid-template-columns:minmax(0,1fr)}}
 .rep-pick{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-bottom:12px}
@@ -444,7 +449,7 @@ async function api(action,payload){
 const errText = r => ({not_configured:"The dashboard isn't connected to its backend yet.",network:"Couldn't reach the server. Check your connection.",
   read_only:"Your access is view-only.",reason_required:"Add a reason for the adjustment.",bad_amount:"Enter a valid amount.",
   admin_only:"Only admins can do that.",day_locked:"That day is closed. It has to be reopened first.",no_extra:"There's no extra amount on this day to move.",
-  pick_days:"Pick at least one earlier day.",nothing_to_move:"Those days have nothing open to cover.",not_allowed:"That store isn't in your access.",bad_date:"Pick a valid date.",cant_remove_self:"You can't remove your own admin access.",server_error:"The server hit an error. Try again.",
+  pick_days:"Pick at least one earlier day.",bad_email:"One of the emails doesn't look right.",nothing_to_save:"Nothing to save.",nothing_to_move:"Those days have nothing open to cover.",not_allowed:"That store isn't in your access.",bad_date:"Pick a valid date.",cant_remove_self:"You can't remove your own admin access.",server_error:"The server hit an error. Try again.",
   busy:"The recon is still updating. Your changes weren't saved. Try again in a minute.",
   note_required:"Adjustments over $100 need a note: what happened and who confirmed it.",
   conflict:"Someone else changed this day while you had it open. It's reloaded with their change. Check it, then save again.",
@@ -839,39 +844,85 @@ function bindReports(m){
 }
 
 /* ---------- Directory ---------- */
-async function loadDir(force){ if(S.dir&&!force) return; const r=await api("directory"); if(r.ok){ S.dir=r.stores; if(S.view==="dir") render(); } else toast(errText(r)); }
-function dirPeople(names,emails){
+async function loadDir(force){ if(S.dir&&!force) return; const r=await api("directory"); if(r.ok){ S.dir=r.stores; S.dirEdit=!!r.canEdit; if(S.view==="dir") render(); } else toast(errText(r)); }
+const splitList=v=>String(v||"").split(/\s*[,;]\s*/).map(x=>x.trim()).filter(Boolean);
+function dirPeople(names,emails,phones){
   const n=String(names||"").split(/\s*(?:[,;\/&]|\band\b)\s*/i).map(x=>x.trim()).filter(Boolean);
   const e=String(emails||"").split(/[,;\s\/]+/).map(x=>x.trim()).filter(x=>x.includes("@"));
+  const ph=splitList(phones);
   const used=new Set(), out=n.map(x=>{ const parts=x.toLowerCase().split(/\s+/).filter(p=>p.length>1);
     const m=e.find(y=>!used.has(y)&&parts.some(p=>y.toLowerCase().split("@")[0].includes(p))); if(m) used.add(m); return {name:x,email:m||""}; });
   const left=e.filter(y=>!used.has(y)); out.forEach(o=>{ if(!o.email&&left.length) o.email=left.shift(); });
-  left.forEach(y=>out.push({name:"",email:y})); return out;
+  left.forEach(y=>out.push({name:"",email:y}));
+  out.forEach((o,k)=>{ o.phone=ph[k]||""; }); ph.slice(out.length).forEach(p=>out.push({name:"",email:"",phone:p}));
+  return out;
 }
-function dirPerson(p){ const em=p.email?`<a href="mailto:${esc(p.email)}" style="color:var(--accent);text-decoration:none;word-break:break-all">${esc(p.email)}</a>`:'<span style="color:var(--faint)">no email on file</span>';
-  return `<div style="line-height:1.35;margin:2px 0"><b style="font-weight:600">${esc(p.name||"")}</b>${p.name?"<br>":""}<small style="font-size:12px">${em}</small></div>`; }
+const telDigits=p=>{ let d=String(p||"").replace(/\D/g,""); if(d.length===10) d="1"+d; return d?"+"+d:""; };
+function dirPerson(p){
+  const em=p.email?`<a href="mailto:${esc(p.email)}" style="color:var(--accent);text-decoration:none;word-break:break-all">${esc(p.email)}</a>`:'<span style="color:var(--faint)">no email on file</span>';
+  const t=telDigits(p.phone);
+  const ph=t?`<div class="dir-ph"><span class="num">${esc(p.phone)}</span><a class="dir-act" href="tel:${t}" aria-label="Call ${esc(p.name||p.phone)}">Call</a><a class="dir-act" href="sms:${t}" aria-label="Text ${esc(p.name||p.phone)}">Text</a></div>`:"";
+  return `<div style="line-height:1.35;margin:2px 0"><b style="font-weight:600">${esc(p.name||"")}</b>${p.name?"<br>":""}<small style="font-size:12px">${em}</small>${ph}</div>`;
+}
 function viewDir(){
-  const by=S.dirBy||"store", st=S.dir;
-  const head=`<div class="top"><div><div class="eyebrow">CONTACTS</div><h1>Directory</h1><p class="sub">The DM and store manager for every store. Tap an email to write to them. Contacts come from the store list, so a change there shows here.</p></div></div>
+  const by=S.dirBy||"store", st=S.dir, ed=S.dirEdit;
+  const head=`<div class="top"><div><div class="eyebrow">CONTACTS</div><h1>Directory</h1><p class="sub">The DM and store manager for every store. Tap an email to write, or Call / Text on a phone.${ed?" Use Edit to update a contact; it saves right away.":""}</p></div></div>
   <div class="toolbar"><div class="seg">${[["store","By store"],["dm","By DM"]].map(([k,l])=>`<button data-dirby="${k}" aria-pressed="${by===k}">${l}</button>`).join("")}</div>
-  <label class="search">${IC.search}<input id="q" placeholder="Store, WZ #, name or email" value="${esc(S.q)}" aria-label="Search the directory"></label></div>`;
+  <label class="search">${IC.search}<input id="q" placeholder="Store, WZ #, name, email or phone" value="${esc(S.q)}" aria-label="Search the directory"></label></div>`;
   if(!st) return head+`<div class="tbl"><div class="empty"><b>Loading…</b></div></div>`;
-  const q=S.q.toLowerCase(), list=st.filter(s=>!q||`${s.name} ${s.wz} ${s.company} ${s.dm} ${s.dmEmail} ${s.sm} ${s.smEmail}`.toLowerCase().includes(q));
+  const q=S.q.toLowerCase(), qd=q.replace(/\D/g,"");
+  const list=st.filter(s=>!q||`${s.name} ${s.wz} ${s.company} ${s.dm} ${s.dmEmail} ${s.sm} ${s.smEmail} ${s.smPhone} ${s.dmPhone}`.toLowerCase().includes(q)||(qd.length>=4&&`${s.smPhone}${s.dmPhone}`.replace(/\D/g,"").includes(qd)));
   if(!list.length) return head+`<div class="tbl"><div class="empty"><b>No one matches</b>Try a store name, WZ # or person.</div></div>`;
+  const editBtn=(attr,label)=>ed?`<button class="dir-edit" ${attr} aria-label="${esc(label)}">Edit</button>`:"";
   if(by==="store"){
     return head+`<div class="tbl"><div class="th dir-h"><span>Store</span><span>DM</span><span>Store manager</span></div>
-    ${list.map(s=>`<div class="dir-r"><span class="st"><b>${esc(s.name)}</b><small>${esc(s.wz)}${s.company?" · "+esc(s.company):""}${s.active?"":" · not live"}</small></span>
-      <span>${dirPeople(s.dm,s.dmEmail).map(dirPerson).join("")||'<span style="color:var(--faint)">—</span>'}</span>
-      <span>${dirPeople(s.sm,s.smEmail).map(dirPerson).join("")||'<span style="color:var(--faint)">No store manager on file</span>'}</span></div>`).join("")}</div>
-    <p class="fine">${list.length} stores · ${list.filter(s=>!s.smEmail).length} without a store manager email</p>`;
+    ${list.map(s=>`<div class="dir-r"><span class="st"><b>${esc(s.name)}</b><small>${esc(s.wz)}${s.company?" · "+esc(s.company):""}${s.active?"":" · not live"}</small>${editBtn(`data-edst="${esc(s.wz)}"`,"Edit contacts for "+s.name)}</span>
+      <span>${dirPeople(s.dm,s.dmEmail,s.dmPhone).map(dirPerson).join("")||'<span style="color:var(--faint)">—</span>'}</span>
+      <span>${dirPeople(s.sm,s.smEmail,s.smPhone).map(dirPerson).join("")||'<span style="color:var(--faint)">No store manager on file</span>'}</span></div>`).join("")}</div>
+    <p class="fine">${list.length} stores · ${list.filter(s=>!s.smEmail).length} without a store manager email · ${list.filter(s=>!s.smPhone).length} without a store manager phone</p>`;
   }
-  const groups={}; list.forEach(s=>{ const k=s.dm||"No DM on file"; (groups[k]=groups[k]||{dm:s.dm,dmEmail:s.dmEmail,stores:[]}).stores.push(s); if(!groups[k].dmEmail&&s.dmEmail) groups[k].dmEmail=s.dmEmail; });
+  const groups={}; list.forEach(s=>{ const k=s.dm||"No DM on file"; const g=groups[k]=groups[k]||{dm:s.dm,dmEmail:s.dmEmail,dmPhone:s.dmPhone,stores:[]}; g.stores.push(s); if(!g.dmEmail&&s.dmEmail) g.dmEmail=s.dmEmail; if(!g.dmPhone&&s.dmPhone) g.dmPhone=s.dmPhone; });
   return head+Object.keys(groups).sort((a,b)=>a.localeCompare(b)).map(k=>{ const gp=groups[k];
     return `<div class="card" style="padding:18px 20px;margin-bottom:12px"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:flex-start">
-      <div>${dirPeople(gp.dm,gp.dmEmail).map(dirPerson).join("")||`<b>${esc(k)}</b>`}</div><span class="fine" style="margin:0">${gp.stores.length} store${gp.stores.length===1?"":"s"}</span></div>
+      <div>${dirPeople(gp.dm,gp.dmEmail,gp.dmPhone).map(dirPerson).join("")||`<b>${esc(k)}</b>`}</div><span class="fine" style="margin:0;display:flex;gap:10px;align-items:center">${gp.stores.length} store${gp.stores.length===1?"":"s"}${gp.dm?editBtn(`data-eddm="${esc(gp.dm)}"`,"Edit DM contact for "+gp.dm):""}</span></div>
       <div style="margin-top:10px;border-top:1px solid var(--sep)">${gp.stores.map(s=>`<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:12px;padding:9px 0;border-bottom:1px solid var(--sep)">
-        <span><b style="font-weight:600">${esc(s.name)}</b><br><small style="color:var(--muted)">${esc(s.wz)}</small></span>
-        <span>${dirPeople(s.sm,s.smEmail).map(dirPerson).join("")||'<span style="color:var(--faint);font-size:13px">No store manager on file</span>'}</span></div>`).join("")}</div></div>`; }).join("");
+        <span><b style="font-weight:600">${esc(s.name)}</b><br><small style="color:var(--muted)">${esc(s.wz)}</small>${editBtn(`data-edst="${esc(s.wz)}"`,"Edit contacts for "+s.name)}</span>
+        <span>${dirPeople(s.sm,s.smEmail,s.smPhone).map(dirPerson).join("")||'<span style="color:var(--faint);font-size:13px">No store manager on file</span>'}</span></div>`).join("")}</div></div>`; }).join("");
+}
+function dirEditStore(wz){
+  const s=(S.dir||[]).find(x=>x.wz===wz); if(!s) return;
+  const f=(id,label,val,hint,type)=>`<label>${label}${hint?` <span class="muted" style="font-weight:400">${hint}</span>`:""}<input id="${id}" ${type||""} value="${esc(val||"")}"></label>`;
+  openSheet(`<div class="sh-head"><div><div class="eyebrow">${esc(s.wz)} · CONTACTS</div><h2 id="sh-t">${esc(s.name)}</h2></div><button class="iconbtn" data-close aria-label="Close">${IC.x}</button></div>
+  <div class="sh-body"><form class="form" id="cf">
+    <div class="group-h"><h3>Store manager</h3></div>
+    ${f("c-sm","Name(s)",s.sm,"separate two with a comma")}
+    ${f("c-sme","Email(s)",s.smEmail,"same order as the names",'type="text" inputmode="email" autocomplete="off"')}
+    ${f("c-smp","Phone(s)",s.smPhone,"same order as the names",'type="tel" inputmode="tel"')}
+    <div class="group-h"><h3>DM for this store</h3></div>
+    ${f("c-dm","Name",s.dm,"")}
+    ${f("c-dme","Email",s.dmEmail,"",'type="text" inputmode="email" autocomplete="off"')}
+    ${f("c-dmp","Phone",s.dmPhone,"",'type="tel" inputmode="tel"')}
+    <p class="fine" style="margin:0">To change a DM's email or phone for all their stores at once, use Edit next to the DM in the By DM view.</p>
+    <p class="err" id="c-err"></p><button class="btn primary" type="submit">Save</button></form></div>`);
+  $("cf").onsubmit=async ev=>{ ev.preventDefault(); const btn=ev.target.querySelector("button[type=submit]"); btn.disabled=true; btn.textContent="Saving…";
+    const r=await api("saveContacts",{wz,fields:{sm:$("c-sm").value,smEmail:$("c-sme").value,smPhone:$("c-smp").value,dm:$("c-dm").value,dmEmail:$("c-dme").value,dmPhone:$("c-dmp").value}});
+    if(!r.ok){ btn.disabled=false; btn.textContent="Save"; $("c-err").textContent=errText(r); return; }
+    S.dir=r.stores; closeSheet(); render(); toast("Contacts saved"); };
+}
+function dirEditDm(dm){
+  const st=(S.dir||[]).filter(x=>x.dm===dm); if(!st.length) return;
+  const em=st.map(x=>x.dmEmail).find(Boolean)||"", ph=st.map(x=>x.dmPhone).find(Boolean)||"";
+  openSheet(`<div class="sh-head"><div><div class="eyebrow">DM · ${st.length} STORE${st.length===1?"":"S"}</div><h2 id="sh-t">${esc(dm)}</h2></div><button class="iconbtn" data-close aria-label="Close">${IC.x}</button></div>
+  <div class="sh-body"><form class="form" id="df">
+    <label>Name<input id="d-n" value="${esc(dm)}"></label>
+    <label>Email<input id="d-e" inputmode="email" autocomplete="off" value="${esc(em)}"></label>
+    <label>Phone<input id="d-p" type="tel" inputmode="tel" value="${esc(ph)}"></label>
+    <p class="fine" style="margin:0">Saves to all ${st.length} of their stores: ${esc(st.map(x=>x.name).join(", "))}.</p>
+    <p class="err" id="d-err"></p><button class="btn primary" type="submit">Save</button></form></div>`);
+  $("df").onsubmit=async ev=>{ ev.preventDefault(); const btn=ev.target.querySelector("button[type=submit]"); btn.disabled=true; btn.textContent="Saving…";
+    const r=await api("saveContacts",{dmGroup:dm,fields:{dm:$("d-n").value,dmEmail:$("d-e").value,dmPhone:$("d-p").value}});
+    if(!r.ok){ btn.disabled=false; btn.textContent="Save"; $("d-err").textContent=errText(r); return; }
+    S.dir=r.stores; closeSheet(); render(); toast("DM contact saved"); };
 }
 
 /* ---------- Team ---------- */
@@ -1560,6 +1611,8 @@ function bindView(){
     xf.querySelectorAll("[data-xr]").forEach(b=>b.onclick=()=>{ readExp(); const last=S.boot.days[0]?S.boot.days[0].date:ymd(new Date()); S.exp.to=last;
       S.exp.from=b.dataset.xr==="mtd"?last.slice(0,8)+"01":addD(last,-Number(b.dataset.xr)); render(); }); }
   m.querySelectorAll("[data-dirby]").forEach(x=>x.onclick=()=>{ S.dirBy=x.dataset.dirby; render(); });
+  m.querySelectorAll("[data-edst]").forEach(x=>x.onclick=ev=>{ ev.stopPropagation(); dirEditStore(x.dataset.edst); });
+  m.querySelectorAll("[data-eddm]").forEach(x=>x.onclick=ev=>{ ev.stopPropagation(); dirEditDm(x.dataset.eddm); });
   if(S.view==="reports") bindReports(m);
   if(S.view==="team") bindPeople();
   bindV3();

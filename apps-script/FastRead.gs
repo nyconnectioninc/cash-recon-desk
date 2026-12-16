@@ -11,8 +11,8 @@
  */
 
 var DESK_SRC_CACHE_ = null;
-var DESK_WRITE_ACTIONS_ = { saveUser: 1,   // saveAdj, decideAdj, allocate, undoAlloc, lockDay now save to Supabase first (WriteFirst.gs)
-   settings: 1, saveStore: 1, decide: 1 };
+var DESK_WRITE_ACTIONS_ = {   // still Sheet-first. Supabase-first (WriteFirst.gs): saveAdj, decideAdj, allocate, undoAlloc, lockDay, saveContacts, saveStore, saveUser
+   settings: 1, decide: 1 };
 var DESK_REQ_ = false;          // true only while serving a dashboard read (doPost); the recon engine always reads the Sheet fresh
 var DESK_TAB_MEMO_ = {};
 var DESK_LOCKS_MEMO_ = null;
