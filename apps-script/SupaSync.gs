@@ -53,7 +53,7 @@ var SUPA_TABS = [
   { tab: 'Brinks_Pickups', table: 'brinks_pickups', key: 'hash', mode: 'append', cols: [
     ['Bag', 'bag', 't'], ['Picked At', 'picked_at', 'ts'], ['Store ID', 'store_id', 't'], ['Location', 'location', 't'],
     ['Type', 'type', 't'], ['Ingested', 'ingested', 'ts']] },
-  { tab: 'Deposit_Allocations', table: 'deposit_allocations', key: ['id'], mode: 'small', cols: [
+  { tab: 'Deposit_Allocations', table: 'deposit_allocations', key: ['id', 'covers_date'], mode: 'small', cols: [
     ['ID', 'id', 't'], ['WZ #', 'wz', 't'], ['Kind', 'kind', 't'], ['Deposit Date', 'deposit_date', 'd'], ['Covers Date', 'covers_date', 'd'],
     ['Amount', 'amount', 'n'], ['Reason', 'reason', 't'], ['Logged By', 'logged_by', 't'], ['Logged At', 'logged_at', 'ts'], ['Status', 'status', 't']] },
   { tab: 'Day_Locks', table: 'day_locks', key: ['date'], mode: 'small', cols: [

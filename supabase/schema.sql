@@ -133,7 +133,7 @@ create table if not exists recon.brinks_pickups (
 
 -- Deposit_Allocations (combined deposits / extra-$ matcher)
 create table if not exists recon.deposit_allocations (
-  id               text primary key,
+  id               text not null,       -- one combined deposit = several lines sharing an ID
   wz               text,
   kind             text,
   deposit_date     date,
@@ -143,7 +143,8 @@ create table if not exists recon.deposit_allocations (
   logged_by        text,
   logged_at        timestamptz,
   status           text,
-  synced_at        timestamptz not null default now()
+  synced_at        timestamptz not null default now(),
+  primary key (id, covers_date)
 );
 
 -- Day_Locks
