@@ -628,7 +628,9 @@ function deskSheetUserSet_(row) {
 /** "Last recon run" for the dashboard header — kept by logRun in a Script property (no Run_Log read). */
 function deskLastRun_() {
   try { var j = PropertiesService.getScriptProperties().getProperty('LAST_RUN'); if (j) { var o = JSON.parse(j); return [new Date(o.at), o.msg]; } } catch (e) {}
-  return readTab_(TABS.RUN).slice(-1)[0];
+  var last = readTab_(TABS.RUN).slice(-1)[0];               // first time only: seed it from Run_Log
+  try { if (last) PropertiesService.getScriptProperties().setProperty('LAST_RUN', JSON.stringify({ at: last[0] instanceof Date ? last[0].getTime() : Date.now(), msg: String(last[1]).slice(0, 300) })); } catch (e2) {}
+  return last;
 }
 
 function desk2Settings_(me, b) {
