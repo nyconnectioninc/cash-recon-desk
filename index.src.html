@@ -778,7 +778,7 @@ function viewReports(){
     ${d&&d.cachedAt?`<button class="btn" id="rp-fresh" title="Re-read the latest data">Refresh · as of ${new Date(d.cachedAt).toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"})}</button>`:""}
     ${t&&t.x.length?`<button class="btn" id="rp-x">Export to Excel</button>`:""}
   </div>`;
-  if(R.busy) return head+`<div class="tbl"><div class="empty"><b>Running…</b>Reading the recon data. The first run of a report can take up to 30 seconds.</div></div>`;
+  if(R.busy) return head+`<div class="tbl"><div class="empty"><b>Running…</b>Reading the recon data.</div></div>`;
   if(!d) return head+`<div class="tbl"><div class="empty"><b>Pick dates and run</b></div></div>`;
   const tile=(lab,v,meta,c)=>`<div class="tile"><span class="lab"><span class="sw" style="background:${c}"></span>${lab}</span><span class="big num">${v}</span><span class="meta">${meta||""}</span></div>`;
   let sum="", seg="";
@@ -798,7 +798,9 @@ function viewReports(){
     sum=`<div class="tiles t4">${tile("Stores",d.stores.length,`first deposit on/after ${dayLabel(d.since)}`,"var(--accent)")}${tile("No deposit yet",d.never,"RQ cash but no bag or ACH","var(--red)")}${tile("RQ since",money(d.stores.reduce((a,r)=>a+r.rqSince,0)),"these stores","var(--green)")}${tile("Gap",money(d.stores.reduce((a,r)=>a+r.gap,0),1),"deposited − RQ","var(--orange)")}</div>`;
     seg=`<p class="fine">"Days" counts from the date above to each store's first deposit (or to today if none yet).</p>`;
   }
-  return head+sum+`<div style="margin:14px 0 8px;display:flex;flex-wrap:wrap;gap:10px;align-items:center">${seg}</div>`+(t.rows.length?repTable(t.cols,t.rows,t.foot):`<div class="tbl"><div class="empty"><b>Nothing to show</b>No rows for these dates.</div></div>`);
+  const asOf=d.asOf?new Date(d.asOf).toLocaleString("en-US",{month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit"}):"";
+  const srcLine=`<p class="fine" style="margin:8px 0 0">${d.source==="database"?`Data as of ${asOf} (synced from the Sheet every 15 min)`:`Read straight from the Sheet${d.sourceNote?` (${esc(d.sourceNote)})`:""}`}</p>`;
+  return head+sum+srcLine+`<div style="margin:14px 0 8px;display:flex;flex-wrap:wrap;gap:10px;align-items:center">${seg}</div>`+(t.rows.length?repTable(t.cols,t.rows,t.foot):`<div class="tbl"><div class="empty"><b>Nothing to show</b>No rows for these dates.</div></div>`);
 }
 async function repExport(){
   const R=repState(), t=repRows(R); if(!t) return;
