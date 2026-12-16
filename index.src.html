@@ -582,7 +582,7 @@ function openMenu(){ menuMode=true;
   const day=b&&S.date?(b.days.find(d=>d.date===S.date)||null):null;
   const det=(k,n)=>(k==="open"||k==="todo")&&n?`<span class="badge">${n}</span>`:k==="day"&&day?(day.open?day.open+" open":"All matched"):n?esc(n):"";
   const row=([k,l,ic,c,n])=>`<button class="mrow" data-mgo="${k}" ${S.view===k?'aria-current="page"':""}><span class="ico" style="background:${c}">${ic}</span><span class="in"><span>${l}</span><span class="mdet">${det(k,n)}${S.view===k?`<span class="chk">${CHECK_IC}</span>`:""}</span></span></button>`;
-  const main=items.filter(i=>["todo","day","dms","heat","open","safe","score","cal","stores"].includes(i[0])), more=items.filter(i=>["export","team"].includes(i[0]));
+  const main=items.filter(i=>["todo","day","dms","heat","open","safe","score","cal","stores","dir"].includes(i[0])), more=items.filter(i=>["reports","export","team"].includes(i[0]));
   const days=b?b.days.slice(0,5):[];
   openSheet(`<div class="msh" role="dialog" aria-label="Menu" style="display:contents"><div class="mgrab" aria-hidden="true"></div>
     <div class="sh-head"><span style="width:52px"></span><b style="font-size:17px">Cash Recon</b><button class="btn-link" data-close style="width:52px;text-align:right;color:var(--accent);font-weight:600;font-size:17px;min-height:44px">Done</button></div>
