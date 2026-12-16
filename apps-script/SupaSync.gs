@@ -214,7 +214,8 @@ function supaCast_(v, type) {
       return t ? t.toISOString() : null;
     }
     default:
-      return v instanceof Date ? Utilities.formatDate(v, SUPA.TZ, "yyyy-MM-dd'T'HH:mm:ss") : String(v);
+      if (v instanceof Date) { var f = Utilities.formatDate(v, SUPA.TZ, "yyyy-MM-dd'T'HH:mm:ss"); return /T00:00:00$/.test(f) ? f.slice(0, 10) : f; }
+      return String(v);
   }
 }
 

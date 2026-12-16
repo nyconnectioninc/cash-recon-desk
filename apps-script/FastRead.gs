@@ -69,6 +69,7 @@ function deskReadFast_(tab, filter) {
         if (v === null || v === undefined) return '';
         if (c[2] === 'ts') return new Date(v);
         if (c[2] === 'n') return Number(v);
+        if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T00:00:00$/.test(v)) return v.slice(0, 10);   // a date typed into a text cell
         return v;
       });
     });
