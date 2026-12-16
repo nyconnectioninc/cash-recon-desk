@@ -16,7 +16,7 @@
 
 var SUPA = {
   CHUNK: 500,                 // rows per HTTP request
-  RECENT_DAYS: 45,            // Daily_Log / Brinks_Raw window re-sent every run (catches edits in the Sheet)
+  RECENT_DAYS: 45,            // (unused since change-only sync; kept for reference)
   BUDGET_MS: 5 * 60 * 1000,   // stop and resume before Apps Script's 6-minute limit
   TZ: 'America/New_York'
 };
@@ -102,6 +102,12 @@ function supaRun_(mode) {
   cache.put('SUPA_RUNNING', '1', 360);
   var t0 = Date.now(), props = PropertiesService.getScriptProperties(), out = [], failed = false, finished = mode !== 'all';
   supaDropKickTrigger_(props);
+  if (mode === 'recent') {   // nothing changed since the last clean sync → just mark the copy as still current (≈1 s)
+    try {
+      var sheetAt = DriveApp.getFileById(SHEET_ID).getLastUpdated().getTime(), okStart = Number(props.getProperty('SUPA_OK_START') || 0);
+      if (okStart && sheetAt <= okStart) { props.setProperty('SUPA_OK_END', String(Date.now())); cache.remove('SUPA_RUNNING'); return 'Supabase recent: no changes'; }
+    } catch (e) {}
+  }
   try {
     var conf = supaConf_(), ss = ss_();
     var start = mode === 'all' ? Number(props.getProperty('SUPA_RESUME_AT') || 0) : 0;
@@ -154,16 +160,23 @@ function supaSyncTab_(conf, ss, def, mode, props) {
   var raw = sh.getRange(from, 1, last - from + 1, head.length).getValues();
   var rows = supaRows_(def, raw, idx);
 
-  if (!full && def.mode === 'window') {
-    var cut = Utilities.formatDate(new Date(Date.now() - SUPA.RECENT_DAYS * 864e5), SUPA.TZ, 'yyyy-MM-dd');
-    rows = rows.filter(function (r) { return r[def.dateCol] && r[def.dateCol] >= cut; });
+  var hashKey = 'SUPA_H_' + def.table, sent = rows;
+  if (def.mode === 'window') {   // whole tab, but only the 250-row blocks whose content changed since the last sync
+    var size = 250, old = JSON.parse(props.getProperty(hashKey) || '[]'), hashes = [];
+    sent = [];
+    for (var i = 0; i < rows.length; i += size) {
+      var part = rows.slice(i, i + size), h = supaMd5_(JSON.stringify(part)).slice(0, 16);
+      hashes.push(h);
+      if (full || old[i / size] !== h) sent = sent.concat(part);
+    }
   }
-  supaUpsert_(conf, def, rows);
+  supaUpsert_(conf, def, sent);
+  if (def.mode === 'window') props.setProperty(hashKey, JSON.stringify(hashes));   // only after the upload succeeded
   var deleted = 0;
   if (mode === 'all') deleted = supaPrune_(conf, def, rows);
   if (def.mode === 'append') props.setProperty(progKey, String(last));
-  supaLog_(conf, mode, def.tab, rows.length, deleted, Date.now() - t0, true, '');
-  return def.tab + ': ' + rows.length + (deleted ? ' (-' + deleted + ')' : '');
+  supaLog_(conf, mode, def.tab, sent.length, deleted, Date.now() - t0, true, '');
+  return def.tab + ': ' + sent.length + (sent.length !== rows.length ? '/' + rows.length : '') + (deleted ? ' (-' + deleted + ')' : '');
 }
 
 /** Sheet rows → objects keyed by db column. Skips blank rows; adds row_key for 'hash' tables (#n for exact repeats). */
