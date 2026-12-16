@@ -82,7 +82,7 @@ function desk2Range_(me, from, to) {
   if (to > addDays_(from, 123)) from = addDays_(to, -123);
   var sc = deskScope_(me), allocs = desk2Allocs_(), byKey = {};
   allocs.forEach(function (a) { (byKey[a.date + '|' + a.wz] = byKey[a.date + '|' + a.wz] || []).push(a); });
-  var rows = deskLogRows_().map(deskRow_).filter(function (r) { return r.date >= from && r.date <= to && sc.allowed[r.wz]; })
+  var rows = deskLogRows_('date=gte.' + from + '&date=lte.' + to).map(deskRow_).filter(function (r) { return r.date >= from && r.date <= to && sc.allowed[r.wz]; })
     .map(function (r) {
       var al = byKey[r.date + '|' + r.wz] || [];
       return [r.date, r.wz, r.store, r.dm, r.company, r.rq, r.brinks, r.diff, r.status, r.finalDiff, r.finalStatus,
@@ -198,7 +198,7 @@ function desk2Safe_(me) {
     if (lim[w]) o.limit = Math.max(o.limit, lim[w]);
   });
   var bySid = {}, depositBags = {}, owner = {}, cover = Infinity;
-  readTab_(TABS.BR).forEach(function (b) {
+  deskReadFast_(TABS.BR).forEach(function (b) {
     if (!b[0]) return;
     var t = b[2] instanceof Date ? b[2].getTime() : new Date(b[2]).getTime();
     if (/^SD-/.test(String(b[0]))) return;   // smart-safe (bill feeder) deposits have no bag barcode to match to pickups
@@ -211,14 +211,15 @@ function desk2Safe_(me) {
   var alias = {};
   String(cfg.PICKUP_ALIASES || 'NHVER=Hooksett, MA 555=WZ1456').split(/[,;]/).forEach(function (x) { var kv = x.split('='); if (kv.length === 2) alias[kv[0].trim()] = kv[1].trim(); });
   var picked = {}, events = {};
-  readTab_(DESK2.PICK).forEach(function (r) {
+  var pickRows = deskReadFast_(DESK2.PICK);
+  pickRows.forEach(function (r) {
     if (!r[0] || !/pickup/i.test(String(r[4]))) return;
     var t = r[1] instanceof Date ? r[1].getTime() : new Date(r[1]).getTime(), raw = String(r[2]).trim();
     var sid = owner[String(r[0])] || alias[raw] || raw;
     picked[String(r[0])] = t;
     var e = (events[sid] = events[sid] || {}); e[t] = (e[t] || 0) + 1;
   });
-  var rq = readTab_(TABS.RQ), rqFirst = rq.reduce(function (m, r) { var d = normDate_(r[0]); return !m || d < m ? d : m; }, '');
+  var rq = deskReadFast_(TABS.RQ), rqFirst = rq.reduce(function (m, r) { var d = normDate_(r[0]); return !m || d < m ? d : m; }, '');
   var out = Object.keys(safes).map(function (id) {
     var o = safes[id], ev = Object.keys(events[id] || {}).map(Number).sort(function (a, b) { return b - a; });
     var last = ev.length ? ev[0] : null, bags = bySid[id] || [];
@@ -246,7 +247,7 @@ function desk2Safe_(me) {
       missed: missed.map(function (b) { return [b.bag, b.t, b.amt, b.by]; }), noRecord: noRecord.slice(0, 30).map(function (x) { return [x.bag, x.t]; }) };
   });
   return { ok: true, limit: limitAll, coverage: isFinite(cover) ? cover : null, rqFirst: rqFirst, safes: out,
-    lastReport: (function () { var r = readTab_(DESK2.PICK); return r.length ? r[r.length - 1][5] instanceof Date ? r[r.length - 1][5].getTime() : null : null; })() };
+    lastReport: (function () { var r = pickRows; return r.length ? r[r.length - 1][5] instanceof Date ? r[r.length - 1][5].getTime() : null : null; })() };
 }
 
 function desk2SaveStore_(me, b) {

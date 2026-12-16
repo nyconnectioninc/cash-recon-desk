@@ -16,7 +16,7 @@
 
 var SUPA = {
   CHUNK: 500,                 // rows per HTTP request
-  RECENT_DAYS: 14,            // Daily_Log window re-sent every 15 min (catches manual edits in the Sheet)
+  RECENT_DAYS: 45,            // Daily_Log / Brinks_Raw window re-sent every run (catches edits in the Sheet)
   BUDGET_MS: 5 * 60 * 1000,   // stop and resume before Apps Script's 6-minute limit
   TZ: 'America/New_York'
 };
@@ -100,7 +100,8 @@ function supaRun_(mode) {
   var cache = CacheService.getScriptCache();
   if (cache.get('SUPA_RUNNING')) return 'previous sync still running';
   cache.put('SUPA_RUNNING', '1', 360);
-  var t0 = Date.now(), props = PropertiesService.getScriptProperties(), out = [];
+  var t0 = Date.now(), props = PropertiesService.getScriptProperties(), out = [], failed = false, finished = mode !== 'all';
+  supaDropKickTrigger_(props);
   try {
     var conf = supaConf_(), ss = ss_();
     var start = mode === 'all' ? Number(props.getProperty('SUPA_RESUME_AT') || 0) : 0;
@@ -115,6 +116,7 @@ function supaRun_(mode) {
       out.push(supaSyncTab_(conf, ss, SUPA_TABS[i], mode, props));
       if (mode === 'all' && i === SUPA_TABS.length - 1) {
         props.deleteProperty('SUPA_RESUME_AT');
+        finished = true;
         out.push(supaCheck_(conf, ss));
         try {   // keep sync_log small (free-plan friendly): 30 days is plenty for troubleshooting
           var old = new Date(Date.now() - 30 * 864e5).toISOString();
@@ -123,9 +125,14 @@ function supaRun_(mode) {
       }
     }
   } catch (e) {
+    failed = true;
     out.push('ERROR ' + e.message);
     supaAlert_('Supabase sync (' + mode + ') failed: ' + e.message);
   } finally { cache.remove('SUPA_RUNNING'); }
+  if (!failed && finished) {   // the dashboard reads the database only when it is at least as new as the Sheet (FastRead.gs)
+    props.setProperty('SUPA_OK_START', String(t0));
+    props.setProperty('SUPA_OK_END', String(Date.now()));
+  }
   var msg = 'Supabase ' + mode + ': ' + out.join(' | ') + ' (' + Math.round((Date.now() - t0) / 1000) + 's)';
   console.log(msg);
   return msg;
@@ -327,6 +334,14 @@ function supaDropResumeTrigger_(props) {
   if (!id) return;
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getUniqueId() === id) ScriptApp.deleteTrigger(t); });
   props.deleteProperty('SUPA_RESUME_TRIGGER');
+}
+
+/** One-off "catch up now" triggers from the dashboard (FastRead.gs deskKickSync_): remove the spent one. */
+function supaDropKickTrigger_(props) {
+  var id = props.getProperty('SUPA_KICK_TRIGGER');
+  if (!id) return;
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getUniqueId() === id) ScriptApp.deleteTrigger(t); });
+  props.deleteProperty('SUPA_KICK_TRIGGER');
 }
 
 function supaMd5_(s) {

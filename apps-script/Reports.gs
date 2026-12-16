@@ -44,16 +44,7 @@ function desk2Report_(me, b) {
 /* ---------- where the data comes from ---------- */
 
 /** Supabase when it's switched on and synced in the last 30 min; otherwise the Sheet. Config DASH_SOURCE = SHEET forces the Sheet. */
-function repSource_() {
-  if (String(getCfg_().DASH_SOURCE || '').toUpperCase() === 'SHEET') return { db: false, why: 'DASH_SOURCE = SHEET' };
-  try {
-    var conf = supaConf_();
-    var last = supaReq_(conf, 'get', 'sync_log?select=at&ok=eq.true&order=at.desc&limit=1');
-    var at = last && last[0] ? new Date(last[0].at).getTime() : 0;
-    if (!at || Date.now() - at > 30 * 60 * 1000) return { db: false, why: 'database sync is behind' };
-    return { db: true, conf: conf, asOf: at };
-  } catch (e) { return { db: false, why: 'database unavailable' }; }
-}
+function repSource_() { return deskSrc_(); }   // same rule as every dashboard screen (FastRead.gs)
 
 /** GET every row of a PostgREST query, 1000 at a time. */
 function repSupaAll_(conf, path) {

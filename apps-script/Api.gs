@@ -55,6 +55,7 @@ function doPost(e) {
     if (b.action === 'requestAccess') return deskJson_(desk2RequestAccess_(b));
     var me = deskAuth_(b.token);
     if (!me) return deskJson_({ ok: false, error: 'signed_out' });
+    deskMarkWrite_(b.action);
     switch (b.action) {
       case 'bootstrap': return deskJson_(deskBootstrap_(me));
       case 'day':       return deskJson_(deskDay_(me, String(b.date || '')));
@@ -173,7 +174,7 @@ function deskScope_(me) {
 }
 
 /* ---------- data ---------- */
-function deskLogRows_() { return readTab_(TABS.LOG); }
+function deskLogRows_(filter) { return deskReadFast_(TABS.LOG, filter); }
 function deskRow_(r) {
   return { date: normDate_(r[0]), wz: String(r[1]), store: String(r[2]), company: String(r[3]), dm: String(r[4]),
     rq: Number(r[5]) || 0, brinks: Number(r[6]) || 0, diff: Number(r[7]) || 0, status: String(r[8]), bags: Number(r[9]) || 0,
@@ -188,7 +189,7 @@ function deskIsOpen_(row) {
 }
 
 function deskBootstrap_(me) {
-  var sc = deskScope_(me), rows = deskLogRows_().map(deskRow_).filter(function (r) { return sc.allowed[r.wz]; });
+  var sc = deskScope_(me), rows = deskLogRows_('date=gte.' + addDays_(Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd'), -130)).map(deskRow_).filter(function (r) { return sc.allowed[r.wz]; });
   var byDate = {};
   rows.forEach(function (r) {
     var d = byDate[r.date] = byDate[r.date] || { date: r.date, total: 0, matched: 0, open: 0, missing: 0, short: 0, over: 0, brinksOnly: 0, openAmt: 0, noSafe: 0, noSafeAmt: 0 };
@@ -218,14 +219,14 @@ function deskBootstrap_(me) {
 function deskDay_(me, date) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { ok: false, error: 'bad_date' };
   var sc = deskScope_(me);
-  var rows = deskLogRows_().map(deskRow_).filter(function (r) { return r.date === date && sc.allowed[r.wz]; });
+  var rows = deskLogRows_('date=eq.' + date).map(deskRow_).filter(function (r) { return r.date === date && sc.allowed[r.wz]; });
   var bags = {}, cash = {}, allocs = desk2Allocs_().filter(function (a) { return sc.allowed[a.wz] && (a.date === date || a.depDate === date); });
-  readTab_(TABS.BR).forEach(function (b) {
+  deskReadFast_(TABS.BR, 'assigned_date=eq.' + date).forEach(function (b) {
     var w = String(b[13] || ''); if (normDate_(b[12]) !== date || !sc.allowed[w]) return;
     (bags[w] = bags[w] || []).push({ barcode: String(b[0]), created: b[2] instanceof Date ? b[2].getTime() : String(b[2]), by: String(b[5]),
       status: String(b[6]), amount: Number(b[7]) || 0, storeId: String(b[3]), comments: b[10] instanceof Date ? normDate_(b[10]) : String(b[10] || ''), note: String(b[14] || '') });
   });
-  readTab_(TABS.RQ).forEach(function (r) {
+  deskReadFast_(TABS.RQ, 'business_date=eq.' + date).forEach(function (r) {
     var w = String(r[1] || ''); if (normDate_(r[0]) !== date || !sc.allowed[w]) return;
     (cash[w] = cash[w] || []).push({ tx: String(r[3]), by: String(r[5]), amount: Number(r[6]) || 0 });
   });
@@ -236,7 +237,7 @@ function deskDay_(me, date) {
 function deskStore_(me, wz, days) {
   var sc = deskScope_(me);
   if (!sc.allowed[wz]) return { ok: false, error: 'not_allowed' };
-  var rows = deskLogRows_().map(deskRow_).filter(function (r) { return r.wz === wz; })
+  var rows = deskLogRows_('wz=eq.' + encodeURIComponent(wz)).map(deskRow_).filter(function (r) { return r.wz === wz; })
     .sort(function (a, b) { return a.date < b.date ? 1 : -1; }).slice(0, Math.min(days, 120));
   return { ok: true, wz: wz, rows: rows, allocs: desk2Allocs_().filter(function (a) { return a.wz === wz; }) };
 }
