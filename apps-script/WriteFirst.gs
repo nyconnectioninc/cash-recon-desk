@@ -132,6 +132,12 @@ function sheetOutboxFlush_() {
           var ps = ss_().getSheetByName(ADJ_RULES.PENDING), pv = ps ? ps.getDataRange().getValues() : [], hit = false;
           for (var q = 1; q < pv.length; q++) if (String(pv[q][0]) === it.payload.id) { ps.getRange(q + 1, 10, 1, 3).setValues([[it.payload.status, it.payload.by, new Date(it.payload.at)]]); hit = true; }
           if (!hit) throw new Error('request ' + it.key + ' not in Pending_Adjustments');
+        } else if (it.kind === 'lock_add' || it.kind === 'lock_del') {
+          var lk = desk2Tab_(DESK2.LOCKS, DESK2.LOCK_H), lv = lk.getDataRange().getValues(), there = false;
+          for (var z = lv.length - 1; z >= 1; z--) if (normDate_(lv[z][0]) === it.payload.date) {
+            if (it.kind === 'lock_del') lk.deleteRow(z + 1); else there = true;
+          }
+          if (it.kind === 'lock_add' && !there) lk.appendRow([it.payload.date, it.payload.by, new Date(it.payload.at)]);
         } else throw new Error('unknown kind ' + it.kind);
         if (it.payload.activity) { var a = it.payload.activity.slice(); a[0] = new Date(a[0]); actRows.push(a); }
         done.push(it.id);
@@ -172,12 +178,13 @@ function sheetOutboxKick_() {
 /** Rows with edits still waiting for the Sheet, by table — the Sheet→DB sync must not overwrite or delete them.
  *  { daily_log: {'date|wz':1}, deposit_allocations: {id:1}, pending_adjustments: {id:1} } */
 function sheetOutboxPendingKeys_(conf) {
-  var out = { daily_log: {}, deposit_allocations: {}, pending_adjustments: {} };
+  var out = { daily_log: {}, deposit_allocations: {}, pending_adjustments: {}, day_locks: {} };
   try {
     (supaReq_(conf, 'get', 'sheet_outbox?done_at=is.null&select=kind,key&limit=5000') || []).forEach(function (r) {
       if (r.kind === 'log_user' || r.kind === 'log_set') out.daily_log[r.key] = 1;
       else if (r.kind === 'alloc_add' || r.kind === 'alloc_undo') out.deposit_allocations[String(r.key).split('|')[0]] = 1;
       else if (r.kind === 'pending_status') out.pending_adjustments[r.key] = 1;
+      else if (r.kind === 'lock_add' || r.kind === 'lock_del') out.day_locks[r.key] = 1;
     });
   } catch (e) { out.failed = true; }
   return out;
@@ -187,6 +194,7 @@ function sheetOutboxPendingKeys_(conf) {
 function sheetOutboxRowKey_(table, r) {
   if (table === 'daily_log') return r.date + '|' + r.wz;
   if (table === 'deposit_allocations' || table === 'pending_adjustments') return String(r.id);
+  if (table === 'day_locks') return String(r.date);
   return null;
 }
 
@@ -376,4 +384,33 @@ function deskViaSheet_(fn) {
   try { PropertiesService.getScriptProperties().setProperty('DESK_LAST_WRITE', String(Date.now())); deskKickSync_(); } catch (e2) {}
   DESK_SRC_CACHE_ = { db: false, why: 'edit saved to the Sheet' };
   return res;
+}
+
+/* ================= Phase 3, step 3: close / reopen a day ================= */
+
+function desk2Lock_(me, date, lockIt) {
+  var src = deskSrc_();
+  if (src.db) {
+    try { return desk2LockDb_(me, date, lockIt, src.conf); }
+    catch (e) { console.log('DB lock failed, using Sheet: ' + e.message); }
+  }
+  return deskViaSheet_(function () { DESK_LOCKS_MEMO_ = null; var r = desk2LockSheet_(me, date, lockIt); DESK_LOCKS_MEMO_ = null; return r; });
+}
+
+function desk2LockDb_(me, date, lockIt, conf) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { ok: false, error: 'bad_date' };
+  if (lockIt && !me.canEdit) return { ok: false, error: 'read_only' };
+  if (!lockIt && !(me.isAdmin || me.canReopen)) return { ok: false, error: 'admin_only' };
+  var now = new Date().toISOString(), changed;
+  if (lockIt) changed = supaReq_(conf, 'post', 'day_locks?on_conflict=date', [{ date: date, closed_by: me.name, closed_at: now, synced_at: now }],
+    { Prefer: 'resolution=ignore-duplicates,return=representation' });
+  else changed = supaReq_(conf, 'delete', 'day_locks?date=eq.' + date, undefined, { Prefer: 'return=representation' });
+  DESK_LOCKS_MEMO_ = null;
+  if (changed && changed.length) {
+    supaReq_(conf, 'post', 'sheet_outbox', [{ kind: lockIt ? 'lock_add' : 'lock_del', key: date,
+      payload: { date: date, by: me.name, at: now, activity: [now, me.name + ' <' + me.email + '>', date, '', '', lockIt ? 'Closed day' : 'Reopened day', ''] } }],
+      { Prefer: 'return=minimal' });
+    sheetOutboxKick_();
+  }
+  return { ok: true, locks: desk2Locks_() };
 }

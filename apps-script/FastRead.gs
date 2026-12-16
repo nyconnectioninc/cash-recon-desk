@@ -11,8 +11,33 @@
  */
 
 var DESK_SRC_CACHE_ = null;
-var DESK_WRITE_ACTIONS_ = { saveUser: 1,   // saveAdj, decideAdj, allocate, undoAlloc now save to Supabase first (WriteFirst.gs)
-   lockDay: 1, settings: 1, saveStore: 1, decide: 1 };
+var DESK_WRITE_ACTIONS_ = { saveUser: 1,   // saveAdj, decideAdj, allocate, undoAlloc, lockDay now save to Supabase first (WriteFirst.gs)
+   settings: 1, saveStore: 1, decide: 1 };
+var DESK_REQ_ = false;          // true only while serving a dashboard read (doPost); the recon engine always reads the Sheet fresh
+var DESK_TAB_MEMO_ = {};
+var DESK_LOCKS_MEMO_ = null;
+var DESK_TAB_TTL_ = 120;        // seconds: hand edits to Users / Store Map / Config show on the dashboard within 2 min
+
+function deskCacheable_(name) { return name === TABS.CFG || name === TABS.MAP || name === DESK.USERS; }
+
+/** Whole-tab values for Users / Store Map / Config during dashboard reads, from a 2-minute cache (the Sheet otherwise). */
+function deskTabValues_(name) {
+  if (DESK_TAB_MEMO_[name]) return DESK_TAB_MEMO_[name];
+  var c = CacheService.getScriptCache(), key = 'tab2:' + name, v = null, s = null;
+  try { s = c.get(key); } catch (e) {}
+  if (s) v = JSON.parse(s);
+  else {
+    var sh = ss_().getSheetByName(name);
+    v = sh ? sh.getDataRange().getValues() : null;
+    if (v) try { var j = JSON.stringify(v); if (j.length < 95000) c.put(key, j, DESK_TAB_TTL_); } catch (e2) {}
+  }
+  DESK_TAB_MEMO_[name] = v;
+  return v;
+}
+function deskTabCacheClear_() {
+  DESK_TAB_MEMO_ = {};
+  try { CacheService.getScriptCache().removeAll(['tab2:' + TABS.CFG, 'tab2:' + TABS.MAP, 'tab2:' + DESK.USERS]); } catch (e) {}
+}
 
 /** Where this request reads from: { db: true, conf, asOf } or { db: false, why }. Decided once per request. */
 function deskSrc_() {
@@ -37,6 +62,7 @@ function deskSrc_() {
 /** Called by doPost for edit actions: reads go to the Sheet until a sync that started after this edit has finished. */
 function deskMarkWrite_(action) {
   if (!DESK_WRITE_ACTIONS_[action]) return;
+  DESK_REQ_ = false; deskTabCacheClear_();          // Sheet-path edits read and write the Sheet directly
   try { PropertiesService.getScriptProperties().setProperty('DESK_LAST_WRITE', String(Date.now())); deskKickSync_(); } catch (e) {}
   DESK_SRC_CACHE_ = { db: false, why: 'edit in progress' };
 }

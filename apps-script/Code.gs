@@ -856,7 +856,7 @@ function sheet_(name, headers) {
   }
   return sh;
 }
-function readTab_(name) { var sh = ss_().getSheetByName(name); return sh ? sh.getDataRange().getValues().slice(1) : []; }
+function readTab_(name) { if (DESK_REQ_ && deskCacheable_(name)) { var cv = deskTabValues_(name); return cv ? cv.slice(1) : []; } var sh = ss_().getSheetByName(name); return sh ? sh.getDataRange().getValues().slice(1) : []; }
 
 function getCfg_() {
   var out = JSON.parse(JSON.stringify(DEFAULT_CFG));
@@ -876,7 +876,7 @@ function replyTo_(cfg) { return String((cfg && cfg.REPLY_TO) || '').trim() || ad
 function adminEmail_() { return getCfg_().ADMIN_EMAIL || Session.getEffectiveUser().getEmail(); }
 
 function loadStoreMap_() {
-  var rows = ss_().getSheetByName(TABS.MAP).getDataRange().getValues();
+  var rows = DESK_REQ_ ? deskTabValues_(TABS.MAP) : ss_().getSheetByName(TABS.MAP).getDataRange().getValues();   // dashboard reads: 2-min cache
   var h = rows[0].map(String), c = function (n) { return h.indexOf(n); };
   var iN = c('Store Name'), iCo = c('Brand'), iDM = c('DM'), iDE = c('DM Email'), iA = c('Active'), iB = c('Brinks Store ID'),
       iL = c('Brinks Location Name'), iW = c('WZ Store ID'), iLN = c('Brinks ID'), iDA = c('Deposits At'),

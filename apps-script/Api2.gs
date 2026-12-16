@@ -60,8 +60,10 @@ function desk2Route_(me, b) {
 
 /* ---------- shared ---------- */
 function desk2Locks_() {
+  if (DESK_LOCKS_MEMO_) return DESK_LOCKS_MEMO_;
   var out = {};
-  readTab_(DESK2.LOCKS).forEach(function (r) { if (r[0]) out[normDate_(r[0])] = { by: String(r[1]), at: r[2] instanceof Date ? r[2].getTime() : null }; });
+  deskReadFast_(DESK2.LOCKS).forEach(function (r) { if (r[0]) out[normDate_(r[0])] = { by: String(r[1]), at: r[2] instanceof Date ? r[2].getTime() : null }; });
+  DESK_LOCKS_MEMO_ = out;
   return out;
 }
 function desk2Allocs_() {
@@ -335,7 +337,7 @@ function desk2UndoAllocSheet_(me, id) {   // Sheet path; desk2UndoAlloc_ (WriteF
 }
 
 /* ---------- Close / reopen a day ---------- */
-function desk2Lock_(me, date, lockIt) {
+function desk2LockSheet_(me, date, lockIt) {   // Sheet path; desk2Lock_ (WriteFirst.gs) chooses
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { ok: false, error: 'bad_date' };
   if (lockIt && !me.canEdit) return { ok: false, error: 'read_only' };
   if (!lockIt && !(me.isAdmin || me.canReopen)) return { ok: false, error: 'admin_only' };   // Admins, or Editors with Users col G "Can Reopen"

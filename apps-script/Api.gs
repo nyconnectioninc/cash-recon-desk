@@ -47,6 +47,7 @@ function deskSetup() {
 function doGet() { return deskJson_({ ok: true, app: DESK.NAME }); }
 
 function doPost(e) {
+  DESK_REQ_ = true;   // dashboard request: Users / Store Map / Config come from a 2-min cache (FastRead.gs)
   var b = {};
   try { b = JSON.parse((e && e.postData && e.postData.contents) || '{}'); } catch (err) { return deskJson_({ ok: false, error: 'bad_request' }); }
   try {
@@ -79,9 +80,8 @@ function deskEmail_(e) { return String(e || '').trim().toLowerCase(); }
 function deskTrue_(v) { return v === true || /^(true|yes|y|1)$/i.test(String(v).trim()); }
 
 function deskFindUser_(email) {
-  var sh = ss_().getSheetByName(DESK.USERS);
-  if (!sh) return null;
-  var v = sh.getDataRange().getValues();
+  var v = DESK_REQ_ ? deskTabValues_(DESK.USERS) : (ss_().getSheetByName(DESK.USERS) ? ss_().getSheetByName(DESK.USERS).getDataRange().getValues() : null);
+  if (!v) return null;
   for (var i = 1; i < v.length; i++) {
     if (deskEmail_(v[i][0]) !== email) continue;
     if (!deskTrue_(v[i][4])) return null;
@@ -152,7 +152,7 @@ function deskSign_(payload) {
 
 /* ---------- scope ---------- */
 function deskScope_(me) {
-  var map = loadStoreMap_(), rows = ss_().getSheetByName(TABS.MAP).getDataRange().getValues();
+  var map = loadStoreMap_(), rows = DESK_REQ_ ? deskTabValues_(TABS.MAP) : ss_().getSheetByName(TABS.MAP).getDataRange().getValues();
   var h = rows[0].map(String), iW = h.indexOf('WZ Store ID'), iSM = h.indexOf('SM Email');
   var all = Object.keys(map.byWZ), allowed = {};
   if (me.role === 'Admin' || me.role === 'Editor' || me.role === 'Super Viewer') all.forEach(function (w) { allowed[w] = 1; });

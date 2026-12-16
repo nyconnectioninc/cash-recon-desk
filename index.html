@@ -523,7 +523,7 @@ async function start(){
   if(S.date===guess){ const d=await pD; if(d.ok){ S.days[guess]=d; delete S.staleDays[guess]; } }
   else if(S.date){ const d=await api("day",{date:S.date}); if(d.ok){ S.days[S.date]=d; delete S.staleDays[S.date]; } }
   updating(false); softRender(); writeCache();
-  prefetch();
+  prefetch(); if(S.date) setTimeout(()=>prefetchAround(S.date),800);
 }
 /* Quietly load what the next taps usually need: the day before and the Safe tracker. */
 function prefetch(){
@@ -531,8 +531,19 @@ function prefetch(){
   if(prev&&(!S.days[prev]||S.staleDays[prev])) api("day",{date:prev}).then(r=>{ if(r.ok){ S.days[prev]=r; delete S.staleDays[prev]; writeCache(); if(S.view==="day"&&S.date===prev) softRender(); } });
   if(!S.safe||S.safeStale) api("safe").then(r=>{ if(r.ok){ S.safe=r; S.safeStale=false; writeCache(); if(S.view==="safe") softRender(); } });
 }
+/* Quietly load the days next to the one on screen, so stepping back or forward is instant. */
+const _pf={};
+function prefetchAround(d){
+  const list=((S.boot&&S.boot.days)||[]).map(x=>x.date), i=list.indexOf(d);
+  if(i<0) return;
+  [i+1,i+2,i-1].map(k=>list[k]).filter(x=>x&&(!S.days[x]||S.staleDays[x])&&!_pf[x]).forEach(x=>{
+    _pf[x]=1;
+    api("day",{date:x}).then(r=>{ delete _pf[x]; if(r&&r.ok&&(!S.days[x]||S.staleDays[x])){ S.days[x]=r; delete S.staleDays[x]; writeCache(); if(S.view==="day"&&S.date===x) softRender(); } }).catch(()=>{ delete _pf[x]; });
+  });
+}
 async function loadDay(d,force){
   if(!d) return; S.date=d;
+  setTimeout(()=>prefetchAround(d),400);
   const stale=!!S.staleDays[d];
   if(!S.days[d]||force||stale){
     if(!S.days[d]) render(); else if(stale) render();
