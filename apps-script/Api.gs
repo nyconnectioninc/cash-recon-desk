@@ -315,12 +315,11 @@ function deskSaveAdjSheet_(me, b, approved) {   // Sheet-first path; deskSaveAdj
 
 /** Pending (>$1,000, non-admin) adjustments for a day — admins see and decide them on the store sheet. */
 function deskPending_(date) {
-  var sh = ss_().getSheetByName(ADJ_RULES.PENDING); if (!sh) return [];
-  return sh.getDataRange().getValues().slice(1).filter(function (r) { return String(r[9]) === 'Pending' && (!date || normDate_(r[1]) === date); })
+  return deskReadFast_(ADJ_RULES.PENDING).filter(function (r) { return String(r[9]) === 'Pending' && (!date || normDate_(r[1]) === date); })
     .map(function (r) { return { id: String(r[0]), date: normDate_(r[1]), wz: String(r[2]), store: String(r[3]), adj: Number(r[4]) || 0,
       reason: String(r[5]), note: String(r[6]), by: String(r[7]).replace(/ <.*$/, ''), at: r[8] instanceof Date ? r[8].getTime() : null }; });
 }
-function deskDecideAdj_(me, b) {
+function deskDecideAdjSheet_(me, b) {   // Sheet path; deskDecideAdj_ (WriteFirst.gs) chooses
   if (!me.canApprove) return { ok: false, error: 'admin_only' };
   var sh = ss_().getSheetByName(ADJ_RULES.PENDING); if (!sh) return { ok: false, error: 'not_found' };
   var v = sh.getDataRange().getValues();
@@ -328,7 +327,7 @@ function deskDecideAdj_(me, b) {
     if (String(v[i][0]) !== String(b.id) || String(v[i][9]) !== 'Pending') continue;
     var res = { ok: true };
     if (b.approve) {
-      res = deskSaveAdj_(me, { date: normDate_(v[i][1]), wz: String(v[i][2]), adj: Number(v[i][4]), reason: String(v[i][5]),
+      res = deskSaveAdjSheet_(me, { date: normDate_(v[i][1]), wz: String(v[i][2]), adj: Number(v[i][4]), reason: String(v[i][5]),
         note: String(v[i][6]) + ' [approved by ' + me.name + ']' }, { by: String(v[i][7]).replace(/ <.*$/, '') });
       if (!res.ok) return res;
     }

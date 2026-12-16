@@ -11,8 +11,8 @@
  */
 
 var DESK_SRC_CACHE_ = null;
-var DESK_WRITE_ACTIONS_ = { saveUser: 1,   // saveAdj / decideAdj now save to Supabase first (WriteFirst.gs)
-   allocate: 1, undoAlloc: 1, lockDay: 1, settings: 1, saveStore: 1, decide: 1 };
+var DESK_WRITE_ACTIONS_ = { saveUser: 1,   // saveAdj, decideAdj, allocate, undoAlloc now save to Supabase first (WriteFirst.gs)
+   lockDay: 1, settings: 1, saveStore: 1, decide: 1 };
 
 /** Where this request reads from: { db: true, conf, asOf } or { db: false, why }. Decided once per request. */
 function deskSrc_() {

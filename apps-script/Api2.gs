@@ -65,7 +65,7 @@ function desk2Locks_() {
   return out;
 }
 function desk2Allocs_() {
-  return readTab_(DESK2.ALLOC).filter(function (r) { return r[0] && String(r[9]) !== 'Undone'; }).map(function (r) {
+  return deskReadFast_(DESK2.ALLOC).filter(function (r) { return r[0] && String(r[9]) !== 'Undone'; }).map(function (r) {
     return { id: String(r[0]), wz: String(r[1]), kind: String(r[2]), depDate: normDate_(r[3]), date: normDate_(r[4]), amount: Number(r[5]) || 0,
       reason: String(r[6]), by: String(r[7]), excused: DESK2.EXCUSED.indexOf(String(r[6])) >= 0 };
   });
@@ -264,7 +264,7 @@ function desk2SaveStore_(me, b) {
 
 /* ---------- Combined deposit / extra-$ matcher ---------- */
 // Moves an overage on depDate back to earlier short / missing days (oldest first), as tracked manual adjustments.
-function desk2Allocate_(me, b) {
+function desk2AllocateSheet_(me, b) {   // Sheet path; desk2Allocate_ (WriteFirst.gs) chooses
   if (!me.canEdit) return { ok: false, error: 'read_only' };
   var wz = String(b.wz || ''), dep = String(b.depDate || ''), kind = b.kind === 'combo' ? 'combo' : 'match';
   var days = (b.days || []).map(String).filter(function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(d) && d < dep; }).sort();
@@ -308,7 +308,7 @@ function desk2Allocate_(me, b) {
   } finally { lock.releaseLock(); }
 }
 
-function desk2UndoAlloc_(me, id) {
+function desk2UndoAllocSheet_(me, id) {   // Sheet path; desk2UndoAlloc_ (WriteFirst.gs) chooses
   if (!me.canEdit) return { ok: false, error: 'read_only' };
   var a = desk2Tab_(DESK2.ALLOC, DESK2.ALLOC_H), av = a.getDataRange().getValues(), items = [];
   for (var i = 1; i < av.length; i++) if (String(av[i][0]) === id && String(av[i][9]) !== 'Undone') items.push({ r: i + 1, wz: String(av[i][1]), date: normDate_(av[i][4]), amt: Number(av[i][5]) || 0 });

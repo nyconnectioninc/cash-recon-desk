@@ -172,15 +172,19 @@ function supaSyncTab_(conf, ss, def, mode, props, pendingKeys) {
       if (full || old[i / size] !== h) sent = sent.concat(part);
     }
   }
-  if (def.table === 'daily_log' && pendingKeys) {   // never copy the Sheet's older version over an edit still on its way to the Sheet
+  var hold = null;
+  if (pendingKeys && sheetOutboxRowKey_(def.table, {}) !== null) {   // never copy the Sheet's older version over a dashboard edit still on its way to the Sheet
+    var fresh = sheetOutboxPendingKeys_(conf);                         // re-read right before writing: edits keep arriving during a sync
+    if (fresh.failed) throw new Error('could not read pending dashboard edits');
+    hold = fresh[def.table] || {};
     var held = 0;
-    sent = sent.filter(function (r) { var k = pendingKeys[r.date + '|' + r.wz]; if (k) held++; return !k; });
-    if (held) hashes = [];                              // re-check those blocks next run
+    sent = sent.filter(function (r) { var k = hold[sheetOutboxRowKey_(def.table, r)]; if (k) held++; return !k; });
+    if (held && hashes) hashes = [];                    // re-check those blocks next run
   }
   supaUpsert_(conf, def, sent);
   if (def.mode === 'window') props.setProperty(hashKey, JSON.stringify(hashes));   // only after the upload succeeded
   var deleted = 0;
-  if (mode === 'all') deleted = supaPrune_(conf, def, rows);
+  if (mode === 'all') deleted = supaPrune_(conf, def, rows, hold);
   if (def.mode === 'append') props.setProperty(progKey, String(last));
   supaLog_(conf, mode, def.tab, sent.length, deleted, Date.now() - t0, true, '');
   return def.tab + ': ' + sent.length + (sent.length !== rows.length ? '/' + rows.length : '') + (deleted ? ' (-' + deleted + ')' : '');
@@ -284,14 +288,18 @@ function supaUpsert_(conf, def, rows) {
 }
 
 /** Nightly only: delete DB rows whose key is no longer in the Sheet (row deleted or edited there). */
-function supaPrune_(conf, def, rows) {
+function supaPrune_(conf, def, rows, hold) {
   var keyCols = def.key === 'hash' ? ['row_key'] : def.key;
   var keep = {};
   rows.forEach(function (r) { keep[keyCols.map(function (k) { return r[k]; }).join('|')] = 1; });
   var gone = [], page = 1000;
   for (var off = 0; ; off += page) {
     var got = supaReq_(conf, 'get', def.table + '?select=' + keyCols.join(',') + '&order=' + keyCols.join(',') + '&limit=' + page + '&offset=' + off);
-    got.forEach(function (r) { if (!keep[keyCols.map(function (k) { return r[k]; }).join('|')]) gone.push(r); });
+    got.forEach(function (r) {
+      if (keep[keyCols.map(function (k) { return r[k]; }).join('|')]) return;
+      if (hold && hold[sheetOutboxRowKey_(def.table, r)]) return;      // a dashboard edit the Sheet hasn't received yet
+      gone.push(r);
+    });
     if (got.length < page) break;
   }
   if (gone.length > Math.max(50, rows.length * 0.2)) {      // safety: never mass-delete because of a bad read

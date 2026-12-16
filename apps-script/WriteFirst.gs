@@ -53,7 +53,7 @@ function deskSaveAdjDb_(me, b, approved, conf) {
       return { ok: false, error: 'use_split' };
     if (!me.canApprove && Math.abs(a) > ADJ_RULES.APPROVAL_OVER) {
       // Approval requests stay on the Sheet path (rare): Pending_Adjustments tab + admin email, exactly as before.
-      return deskSaveAdjSheet_(me, b, approved);
+      return deskViaSheet_(function () { return deskSaveAdjSheet_(me, b, approved); });
     }
   }
   var tol = Number(getCfg_().TOLERANCE) || 5, base = String(v[8]), fd = round2_((Number(v[7]) || 0) + a);
@@ -105,7 +105,7 @@ function sheetOutboxFlush_() {
     var sheetAtBefore = DriveApp.getFileById(SHEET_ID).getLastUpdated().getTime(), okStart = Number(props.getProperty('SUPA_OK_START') || 0);
     var sh = sheet_(TABS.LOG, LOG_HEADERS), v = sh.getDataRange().getValues(), idx = {};
     for (var i = 1; i < v.length; i++) idx[normDate_(v[i][0]) + '|' + String(v[i][1])] = i;
-    var act = ss_().getSheetByName(DESK.ACT), actRows = [];
+    var act = ss_().getSheetByName(DESK.ACT), actRows = [], allocAdd = [];
     items.forEach(function (it) {
       try {
         if (it.kind === 'log_user') {
@@ -114,11 +114,30 @@ function sheetOutboxFlush_() {
           var c = p.cells.slice();
           c[6] = new Date(c[6]);
           sh.getRange(r + 1, 12, 1, 7).setValues([c]);
-          if (p.activity) { var a = p.activity.slice(); a[0] = new Date(a[0]); actRows.push(a); }
+        } else if (it.kind === 'log_set') {                     // allocations / undo: some of columns L:R
+          var p = it.payload, r = idx[p.date + '|' + p.wz];
+          if (r === undefined) throw new Error('row ' + it.key + ' not in Daily_Log');
+          Object.keys(p.set).forEach(function (col) {
+            var val = p.set[col]; if (Number(col) === 18) val = new Date(val);
+            sh.getRange(r + 1, Number(col)).setValue(val);
+          });
+        } else if (it.kind === 'alloc_add') {
+          var row = it.payload.row.slice(); row[8] = new Date(row[8]);
+          allocAdd.push(row);
+        } else if (it.kind === 'alloc_undo') {
+          var al = desk2Tab_(DESK2.ALLOC, DESK2.ALLOC_H), av = al.getDataRange().getValues();
+          for (var k = 1; k < av.length; k++) if (String(av[k][0]) === it.payload.id && String(av[k][9]) !== 'Undone') al.getRange(k + 1, 10).setValue('Undone');
+          allocAdd.forEach(function (x) { if (String(x[0]) === it.payload.id) x[9] = 'Undone'; });   // added in this same batch
+        } else if (it.kind === 'pending_status') {
+          var ps = ss_().getSheetByName(ADJ_RULES.PENDING), pv = ps ? ps.getDataRange().getValues() : [], hit = false;
+          for (var q = 1; q < pv.length; q++) if (String(pv[q][0]) === it.payload.id) { ps.getRange(q + 1, 10, 1, 3).setValues([[it.payload.status, it.payload.by, new Date(it.payload.at)]]); hit = true; }
+          if (!hit) throw new Error('request ' + it.key + ' not in Pending_Adjustments');
         } else throw new Error('unknown kind ' + it.kind);
+        if (it.payload.activity) { var a = it.payload.activity.slice(); a[0] = new Date(a[0]); actRows.push(a); }
         done.push(it.id);
       } catch (e) { failed.push({ id: it.id, attempts: (it.attempts || 0) + 1, error: String(e.message).slice(0, 300) }); }
     });
+    if (allocAdd.length) { var at = desk2Tab_(DESK2.ALLOC, DESK2.ALLOC_H); at.getRange(at.getLastRow() + 1, 1, allocAdd.length, 10).setValues(allocAdd); }
     if (act && actRows.length) act.getRange(act.getLastRow() + 1, 1, actRows.length, 7).setValues(actRows);
     SpreadsheetApp.flush();
     if (done.length) supaReq_(conf, 'patch', 'sheet_outbox?id=in.(' + done.join(',') + ')', { done_at: new Date().toISOString() }, { Prefer: 'return=minimal' });
@@ -150,9 +169,211 @@ function sheetOutboxKick_() {
   } catch (e) { console.log('outbox kick failed: ' + e.message); }
 }
 
-/** Daily_Log keys ("date|wz") with edits still waiting for the Sheet — the Sheet→DB sync must not overwrite them. */
+/** Rows with edits still waiting for the Sheet, by table — the Sheet→DB sync must not overwrite or delete them.
+ *  { daily_log: {'date|wz':1}, deposit_allocations: {id:1}, pending_adjustments: {id:1} } */
 function sheetOutboxPendingKeys_(conf) {
-  var out = {};
-  try { (supaReq_(conf, 'get', 'sheet_outbox?done_at=is.null&kind=eq.log_user&select=key&limit=5000') || []).forEach(function (r) { out[r.key] = 1; }); } catch (e) {}
+  var out = { daily_log: {}, deposit_allocations: {}, pending_adjustments: {} };
+  try {
+    (supaReq_(conf, 'get', 'sheet_outbox?done_at=is.null&select=kind,key&limit=5000') || []).forEach(function (r) {
+      if (r.kind === 'log_user' || r.kind === 'log_set') out.daily_log[r.key] = 1;
+      else if (r.kind === 'alloc_add' || r.kind === 'alloc_undo') out.deposit_allocations[String(r.key).split('|')[0]] = 1;
+      else if (r.kind === 'pending_status') out.pending_adjustments[r.key] = 1;
+    });
+  } catch (e) { out.failed = true; }
   return out;
+}
+
+/** The key a pending-edit guard uses for a db row of this table (null = table has no dashboard edits). */
+function sheetOutboxRowKey_(table, r) {
+  if (table === 'daily_log') return r.date + '|' + r.wz;
+  if (table === 'deposit_allocations' || table === 'pending_adjustments') return String(r.id);
+  return null;
+}
+
+/* ================= Phase 3, step 2: approvals + allocations (match / combined deposit / undo) ================= */
+
+/** Approve / reject a $1,000+ adjustment request. */
+function deskDecideAdj_(me, b) {
+  var src = deskSrc_();
+  if (src.db) {
+    try { return deskDecideAdjDb_(me, b, src.conf); }
+    catch (e) { console.log('DB decide failed, using Sheet: ' + e.message); }
+  }
+  return deskViaSheet_(function () { return deskDecideAdjSheet_(me, b); });
+}
+
+function deskDecideAdjDb_(me, b, conf) {
+  if (!me.canApprove) return { ok: false, error: 'admin_only' };
+  var id = String(b.id || '');
+  var got = supaReq_(conf, 'get', 'pending_adjustments?id=eq.' + encodeURIComponent(id) + '&select=*');
+  if (!got || !got.length) throw new Error('request not in database');          // → Sheet path
+  var p = got[0];
+  if (p.status !== 'Pending') return { ok: false, error: 'not_found' };          // already decided
+  var status = b.approve ? 'Approved' : 'Rejected', now = new Date().toISOString();
+  // claim it first, so two admins can't both decide it
+  var claimed = supaReq_(conf, 'patch', 'pending_adjustments?id=eq.' + encodeURIComponent(id) + '&status=eq.Pending',
+    { status: status, decided_by: me.name, decided_at: now, synced_at: now }, { Prefer: 'return=representation' });
+  if (!claimed || !claimed.length) return { ok: false, error: 'not_found' };
+  var res = { ok: true }, requester = String(p.requested_by || '').replace(/ <.*$/, '');
+  if (b.approve) {
+    try {
+      res = deskSaveAdjDb_(me, { date: p.date, wz: p.wz, adj: Number(p.amount), reason: String(p.reason || ''),
+        note: String(p.note || '') + ' [approved by ' + me.name + ']' }, { by: requester }, conf);
+    } catch (e) { res = { ok: false, error: 'busy', detail: e.message }; }
+    if (!res.ok) {   // put the request back
+      supaReq_(conf, 'patch', 'pending_adjustments?id=eq.' + encodeURIComponent(id),
+        { status: 'Pending', decided_by: null, decided_at: null }, { Prefer: 'return=minimal' });
+      return res;
+    }
+  }
+  supaReq_(conf, 'post', 'sheet_outbox', [{ kind: 'pending_status', key: id,
+    payload: { id: id, status: status, by: me.name, at: now,
+      activity: [now, me.name + ' <' + me.email + '>', p.date, p.wz, String(p.store || ''), status + ' adjustment ' + money_(p.amount), id] } }],
+    { Prefer: 'return=minimal' });
+  sheetOutboxKick_();
+  return res;
+}
+
+/** Match an extra deposit / log a combined deposit. */
+function desk2Allocate_(me, b) {
+  var src = deskSrc_();
+  if (src.db) {
+    try { return desk2AllocateDb_(me, b, src.conf); }
+    catch (e) { console.log('DB allocate failed, using Sheet: ' + e.message); }
+  }
+  return deskViaSheet_(function () { return desk2AllocateSheet_(me, b); });
+}
+
+function desk2UndoAlloc_(me, id) {
+  var src = deskSrc_();
+  if (src.db) {
+    try { return desk2UndoAllocDb_(me, id, src.conf); }
+    catch (e) { console.log('DB undo failed, using Sheet: ' + e.message); }
+  }
+  return deskViaSheet_(function () { return desk2UndoAllocSheet_(me, id); });
+}
+
+function desk2AllocateDb_(me, b, conf) {
+  if (!me.canEdit) return { ok: false, error: 'read_only' };
+  var wz = String(b.wz || ''), dep = String(b.depDate || ''), kind = b.kind === 'combo' ? 'combo' : 'match';
+  var days = (b.days || []).map(String).filter(function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(d) && d < dep; }).sort();
+  var reason = String(b.reason || '').trim();
+  if (!days.length) return { ok: false, error: 'pick_days' };
+  if (kind === 'combo' && !reason) return { ok: false, error: 'reason_required' };
+  if (!deskScope_(me).allowed[wz]) return { ok: false, error: 'not_allowed' };
+  var locks = desk2Locks_();
+  if (locks[dep] || days.some(function (d) { return locks[d]; })) return { ok: false, error: 'day_locked' };
+
+  var rows = deskDbLogRows_(conf, wz, days.concat([dep]));
+  if (!rows[dep]) throw new Error('deposit day not in database');              // → Sheet path
+  var tol = Number(getCfg_().TOLERANCE) || 5, depRow = deskRow_(rows[dep].arr);
+  var extra = round2_(depRow.finalDiff);
+  if (extra <= tol) return { ok: false, error: 'no_extra' };
+  var id = (kind === 'combo' ? 'CD-' : 'XM-') + dep.slice(5).replace('-', '') + '-' + wz + '-' + Utilities.getUuid().slice(0, 4);
+  var moves = [], rem = extra;
+  days.forEach(function (d) {
+    if (!rows[d] || rem <= 0.004) return;
+    var need = round2_(-deskRow_(rows[d].arr).finalDiff);
+    if (need <= 0.004) return;
+    var amt = round2_(Math.min(rem, need)); rem = round2_(rem - amt); moves.push({ date: d, amt: amt });
+  });
+  if (!moves.length) return { ok: false, error: 'nothing_to_move' };
+  var total = round2_(moves.reduce(function (t, m) { return t + m.amt; }, 0));
+  var label = (kind === 'combo' ? 'Combined deposit ' : 'Matched extra deposit ') + id + (reason ? ' · ' + reason : '');
+  var now = new Date().toISOString();
+
+  var changes = moves.concat([{ date: dep, amt: -total }]).map(function (m) {
+    var row = rows[m.date].arr, prevAdj = row[11] === '' ? 0 : Number(row[11]) || 0, adj = round2_(prevAdj + m.amt);
+    var f = desk2Final_(Number(row[7]) || 0, adj, String(row[8]), row[16], row[15], tol);
+    var rs = String(row[12] || ''); rs = (rs ? rs + ' | ' + label : label).slice(0, 400);
+    return { date: m.date, amt: m.amt, orig: rows[m.date].obj,
+      patch: { manual_adj: adj || null, adj_reason: rs, adj_by: me.name, final_diff: f.fd, final_status: f.fs, updated: now, synced_at: now },
+      set: { 12: adj || '', 13: rs, 14: me.name, 16: f.fd, 17: f.fs, 18: now } };
+  });
+  deskDbPatchLogRows_(conf, wz, changes);
+  var allocRows = changes.map(function (c) {
+    return { id: id, wz: wz, kind: kind, deposit_date: dep, covers_date: c.date, amount: c.amt,
+      reason: reason || (kind === 'match' ? 'Matched extra deposit' : ''), logged_by: me.name, logged_at: now, status: 'Active', synced_at: now };
+  });
+  try { supaReq_(conf, 'post', 'deposit_allocations', allocRows, { Prefer: 'return=minimal' }); }
+  catch (e) { deskDbRevertLogRows_(conf, wz, changes); throw e; }
+
+  var out = changes.map(function (c) { return { kind: 'log_set', key: c.date + '|' + wz, payload: { date: c.date, wz: wz, set: c.set } }; });
+  allocRows.forEach(function (r) {
+    out.push({ kind: 'alloc_add', key: id + '|' + r.covers_date,
+      payload: { row: [r.id, r.wz, r.kind, r.deposit_date, r.covers_date, r.amount, r.reason, r.logged_by, now, 'Active'] } });
+  });
+  out[out.length - 1].payload.activity = [now, me.name + ' <' + me.email + '>', dep, wz, depRow.store, kind === 'combo' ? 'Combined deposit' : 'Matched extra $',
+    money_(total) + ' → ' + moves.map(function (m) { return m.date.slice(5) + ' ' + money_(m.amt); }).join(', ') + (reason ? ' · ' + reason : '')];
+  supaReq_(conf, 'post', 'sheet_outbox', out, { Prefer: 'return=minimal' });
+  sheetOutboxKick_();
+  return { ok: true, id: id, moved: total, left: rem, moves: moves };
+}
+
+function desk2UndoAllocDb_(me, id, conf) {
+  if (!me.canEdit) return { ok: false, error: 'read_only' };
+  var items = supaReq_(conf, 'get', 'deposit_allocations?id=eq.' + encodeURIComponent(id) + '&or=(status.is.null,status.neq.Undone)&select=*');
+  if (!items || !items.length) {
+    if (readTab_(DESK2.ALLOC).some(function (r) { return String(r[0]) === id && String(r[9]) !== 'Undone'; })) throw new Error('allocation not in database yet');
+    return { ok: false, error: 'not_found' };
+  }
+  var locks = desk2Locks_();
+  if (items.some(function (x) { return locks[x.covers_date]; })) return { ok: false, error: 'day_locked' };
+  var wz = String(items[0].wz), tol = Number(getCfg_().TOLERANCE) || 5, now = new Date().toISOString();
+  var rows = deskDbLogRows_(conf, wz, items.map(function (x) { return x.covers_date; }));
+  var changes = items.filter(function (x) { return rows[x.covers_date]; }).map(function (x) {
+    var v = rows[x.covers_date].arr;
+    var adj = round2_((v[11] === '' ? 0 : Number(v[11]) || 0) - (Number(x.amount) || 0));
+    var rs = String(v[12] || '').split(' | ').filter(function (p) { return p.indexOf(id) < 0; }).join(' | ');
+    var f = desk2Final_(Number(v[7]) || 0, adj, String(v[8]), v[16], v[15], tol);
+    return { date: x.covers_date, orig: rows[x.covers_date].obj,
+      patch: { manual_adj: adj || null, adj_reason: rs || null, final_diff: f.fd, final_status: f.fs, updated: now, synced_at: now },
+      set: { 12: adj || '', 13: rs, 16: f.fd, 17: f.fs, 18: now } };
+  });
+  deskDbPatchLogRows_(conf, wz, changes);
+  try { supaReq_(conf, 'patch', 'deposit_allocations?id=eq.' + encodeURIComponent(id), { status: 'Undone', synced_at: now }, { Prefer: 'return=minimal' }); }
+  catch (e) { deskDbRevertLogRows_(conf, wz, changes); throw e; }
+  var out = changes.map(function (c) { return { kind: 'log_set', key: c.date + '|' + wz, payload: { date: c.date, wz: wz, set: c.set } }; });
+  out.push({ kind: 'alloc_undo', key: id, payload: { id: id,
+    activity: [now, me.name + ' <' + me.email + '>', items[0].covers_date, wz, '', 'Undo allocation', id] } });
+  supaReq_(conf, 'post', 'sheet_outbox', out, { Prefer: 'return=minimal' });
+  sheetOutboxKick_();
+  return { ok: true };
+}
+
+/** { 'yyyy-mm-dd': { obj: db row, arr: Sheet-shaped array } } for one store and some dates. */
+function deskDbLogRows_(conf, wz, dates) {
+  var uniq = dates.filter(function (d, i) { return dates.indexOf(d) === i; });
+  var got = supaReq_(conf, 'get', 'daily_log?wz=eq.' + encodeURIComponent(wz) + '&date=in.(' + uniq.join(',') + ')&select=*') || [];
+  var out = {};
+  got.forEach(function (o) { out[o.date] = { obj: o, arr: deskDbLogArr_(o) }; });
+  return out;
+}
+
+/** Apply each change, guarded on manual_adj not having moved under us; on any conflict, undo the ones already applied. */
+function deskDbPatchLogRows_(conf, wz, changes) {
+  var applied = [];
+  for (var i = 0; i < changes.length; i++) {
+    var c = changes[i], o = c.orig;
+    var q = 'daily_log?date=eq.' + c.date + '&wz=eq.' + encodeURIComponent(wz) + '&manual_adj=' + (o.manual_adj === null ? 'is.null' : 'eq.' + o.manual_adj);
+    var upd = supaReq_(conf, 'patch', q, c.patch, { Prefer: 'return=representation' });
+    if (!upd || !upd.length) { deskDbRevertLogRows_(conf, wz, applied); throw new Error('row ' + c.date + ' changed while saving'); }
+    applied.push(c);
+  }
+}
+function deskDbRevertLogRows_(conf, wz, changes) {
+  changes.forEach(function (c) {
+    var o = c.orig, back = {};
+    Object.keys(c.patch).forEach(function (k) { if (k !== 'synced_at') back[k] = o[k] === undefined ? null : o[k]; });
+    try { supaReq_(conf, 'patch', 'daily_log?date=eq.' + c.date + '&wz=eq.' + encodeURIComponent(wz), back, { Prefer: 'return=minimal' }); } catch (e) {}
+  });
+}
+
+/** Sheet path for an edit: flush anything queued first, run it, then let the database catch up. */
+function deskViaSheet_(fn) {
+  try { sheetOutboxFlush_(); } catch (e) {}
+  var res = fn();
+  try { PropertiesService.getScriptProperties().setProperty('DESK_LAST_WRITE', String(Date.now())); deskKickSync_(); } catch (e2) {}
+  DESK_SRC_CACHE_ = { db: false, why: 'edit saved to the Sheet' };
+  return res;
 }
