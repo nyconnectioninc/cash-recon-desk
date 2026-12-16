@@ -12,14 +12,23 @@ function desk2Report_(me, b) {
   var re = /^\d{4}-\d{2}-\d{2}$/;
   if (kind !== 'newstores' && (!re.test(from) || !re.test(to) || from > to)) return { ok: false, error: 'bad_range' };
   var sc = deskScope_(me), all = me.role === 'Admin' || me.role === 'Editor' || me.role === 'Super Viewer';
-  var tol = Number(getCfg_().TOLERANCE) || 5;
+  var since = re.test(String(b.since || '')) ? String(b.since) : '2026-11-18';
+  // Same report for the same stores within 10 minutes comes from cache (Sheets reads take 10-30 s).
+  var cache = CacheService.getScriptCache(), scopeKey = Object.keys(sc.allowed).sort().join(',') + (all ? '*' : '');
+  var key = 'rep:' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5,
+    [kind, from, to, since, scopeKey].join('|'))).slice(0, 22);
+  if (!b.fresh) { var hit = cache.get(key); if (hit) { var o = JSON.parse(hit); o.cachedAt = o.builtAt; return o; } }
+  var tol = Number(getCfg_().TOLERANCE) || 5, out;
   switch (kind) {
-    case 'ach':       return repAch_(sc, all, from, to);
-    case 'missing':   return repMissing_(sc, from, to, tol);
-    case 'compare':   return repCompare_(sc, all, from, to);
-    case 'newstores': return repNewStores_(sc, re.test(String(b.since || '')) ? String(b.since) : '2026-11-18');
+    case 'ach':       out = repAch_(sc, all, from, to); break;
+    case 'missing':   out = repMissing_(sc, from, to, tol); break;
+    case 'compare':   out = repCompare_(sc, all, from, to); break;
+    case 'newstores': out = repNewStores_(sc, since); break;
+    default:          return { ok: false, error: 'unknown_report' };
   }
-  return { ok: false, error: 'unknown_report' };
+  out.builtAt = Date.now();
+  try { var js = JSON.stringify(out); if (js.length < 95000) cache.put(key, js, 600); } catch (e) {}
+  return out;
 }
 
 /* ---------- shared ---------- */

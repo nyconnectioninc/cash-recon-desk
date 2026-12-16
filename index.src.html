@@ -729,7 +729,7 @@ function repState(){
 }
 async function runReport(){
   const R=repState(); R.busy=true; R.data=null; render();
-  const r=await api("report",{report:R.kind,from:R.from,to:R.to,since:R.since});
+  const r=await api("report",{report:R.kind,from:R.from,to:R.to,since:R.since,fresh:!!R.fresh}); R.fresh=false;
   R.busy=false; if(r.ok) R.data=r; else toast(errText(r)); render();
 }
 function repTable(cols,rows,foot){
@@ -775,9 +775,10 @@ function viewReports(){
     <div class="quick">${[["Yesterday","y"],["Last 7 days","7"],["Month to date","mtd"],["Last month","lm"]].map(([l,k])=>`<button type="button" data-rq="${k}">${l}</button>`).join("")}</div>`
     :`<label class="rep-in">Safes installed on or after<input type="date" id="rp-s" value="${R.since}"></label>`}
     <button class="btn primary" id="rp-go">${R.busy?"Running…":"Run report"}</button>
+    ${d&&d.cachedAt?`<button class="btn" id="rp-fresh" title="Re-read the latest data">Refresh · as of ${new Date(d.cachedAt).toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"})}</button>`:""}
     ${t&&t.x.length?`<button class="btn" id="rp-x">Export to Excel</button>`:""}
   </div>`;
-  if(R.busy) return head+`<div class="tbl"><div class="empty"><b>Running…</b>Reading the recon data.</div></div>`;
+  if(R.busy) return head+`<div class="tbl"><div class="empty"><b>Running…</b>Reading the recon data. The first run of a report can take up to 30 seconds.</div></div>`;
   if(!d) return head+`<div class="tbl"><div class="empty"><b>Pick dates and run</b></div></div>`;
   const tile=(lab,v,meta,c)=>`<div class="tile"><span class="lab"><span class="sw" style="background:${c}"></span>${lab}</span><span class="big num">${v}</span><span class="meta">${meta||""}</span></div>`;
   let sum="", seg="";
@@ -818,6 +819,7 @@ function bindReports(m){
     runReport(); });
   if($("rp-go")) $("rp-go").onclick=()=>{ rd(); if(R.kind!=="newstores"&&(!R.from||!R.to||R.from>R.to)){ toast("Pick a valid date range"); return; } runReport(); };
   if($("rp-x")) $("rp-x").onclick=repExport;
+  if($("rp-fresh")) $("rp-fresh").onclick=()=>{ R.fresh=true; runReport(); };
   if($("rp-e")) $("rp-e").onchange=e=>{ R.expected=e.target.value; render(); };
   m.querySelectorAll("[data-rby]").forEach(x=>x.onclick=()=>{ R.by=x.dataset.rby; render(); });
   m.querySelectorAll("[data-repk]").forEach(x=>{ x.style.cursor="pointer"; x.onclick=()=>{ const k=x.dataset.repk; R.open[k]=!R.open[k]; render(); }; });
