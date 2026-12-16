@@ -96,8 +96,10 @@ function supaSyncAll() { return supaRun_('all'); }
 
 function supaRun_(mode) {
   if (String((getCfg_() || {}).SUPA_SYNC || '').toUpperCase() === 'OFF') return 'SUPA_SYNC is OFF';
-  var lock = LockService.getScriptLock();
-  if (!lock.tryLock(20000)) return 'busy';
+  // Own flag, NOT LockService: the recon engine and the dashboard API use the script lock, and this sync must never make them wait.
+  var cache = CacheService.getScriptCache();
+  if (cache.get('SUPA_RUNNING')) return 'previous sync still running';
+  cache.put('SUPA_RUNNING', '1', 360);
   var t0 = Date.now(), props = PropertiesService.getScriptProperties(), out = [];
   try {
     var conf = supaConf_(), ss = ss_();
@@ -119,7 +121,7 @@ function supaRun_(mode) {
   } catch (e) {
     out.push('ERROR ' + e.message);
     supaAlert_('Supabase sync (' + mode + ') failed: ' + e.message);
-  } finally { lock.releaseLock(); }
+  } finally { cache.remove('SUPA_RUNNING'); }
   var msg = 'Supabase ' + mode + ': ' + out.join(' | ') + ' (' + Math.round((Date.now() - t0) / 1000) + 's)';
   console.log(msg);
   return msg;
