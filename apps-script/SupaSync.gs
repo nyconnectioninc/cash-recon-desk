@@ -70,6 +70,8 @@ var SUPA_TABS = [
     ['Email', 'email', 't'], ['Name', 'name', 't'], ['Title', 'title', 't'], ['Wants', 'wants', 't'], ['Reason', 'reason', 't'],
     ['Requested', 'requested', 'ts'], ['Status', 'status', 't'], ['Decided By', 'decided_by', 't'], ['Decided At', 'decided_at', 'ts'],
     ['Role', 'role', 't'], ['Scope', 'scope', 't']] },
+  { tab: 'Config', table: 'settings', key: ['key'], mode: 'small', cols: [
+    ['Key', 'key', 't'], ['Value', 'value', 't'], ['What it does', 'note', 't']] },
   { tab: 'Desk_Activity', table: 'desk_activity', key: 'hash', mode: 'append', cols: [
     ['Time', 'time', 'ts'], ['User', 'user_name', 't'], ['Date', 'date', 'd'], ['WZ #', 'wz', 't'], ['Store', 'store', 't'],
     ['Change', 'change', 't'], ['Detail', 'detail', 't']] }

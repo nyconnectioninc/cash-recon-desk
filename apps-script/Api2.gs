@@ -348,7 +348,7 @@ function desk2LockSheet_(me, date, lockIt) {   // Sheet path; desk2Lock_ (WriteF
 }
 
 /* ---------- Settings (Admin) ---------- */
-function desk2Settings_(me, b) {
+function desk2SettingsSheet_(me, b) {   // Sheet path; desk2Settings_ (WriteFirst.gs) chooses
   if (!me.isAdmin) return { ok: false, error: 'admin_only' };
   var sh = sheet_(TABS.CFG, ['Key', 'Value', 'What it does']), v = sh.getDataRange().getValues();
   var set = function (k, val) {
@@ -389,7 +389,7 @@ function desk2RequestAccess_(b) {
   return { ok: true, status: 'pending' };
 }
 
-function desk2Requests_(me) {
+function desk2RequestsSheet_(me) {   // Sheet path
   if (!me.isAdmin) return { ok: false, error: 'admin_only' };
   var v = desk2Tab_(DESK2.REQ, DESK2.REQ_H).getDataRange().getValues().slice(1).filter(function (r) { return r[0]; });
   return { ok: true, requests: v.map(function (r) {
@@ -398,7 +398,7 @@ function desk2Requests_(me) {
   }).reverse() };
 }
 
-function desk2Decide_(me, b) {
+function desk2DecideSheet_(me, b) {   // Sheet path; desk2Decide_ (WriteFirst.gs) chooses
   if (!me.isAdmin) return { ok: false, error: 'admin_only' };
   var email = deskEmail_(b.email), sh = desk2Tab_(DESK2.REQ, DESK2.REQ_H), v = sh.getDataRange().getValues();
   for (var i = 1; i < v.length; i++) if (deskEmail_(v[i][0]) === email) {
@@ -411,7 +411,7 @@ function desk2Decide_(me, b) {
           '<p>Your access to ' + DESK.NAME + ' was approved (' + (b.role || 'Viewer') + ').</p><p><a href="' + DESK2.SITE + '">Sign in here</a> with this email. A code is emailed each time.</p></div>' });
     }
     deskLog_(me, '', '', '', 'Access ' + status.toLowerCase(), email + (b.role ? ' · ' + b.role : ''));
-    return desk2Requests_(me);
+    return desk2RequestsSheet_(me);
   }
   return { ok: false, error: 'not_found' };
 }

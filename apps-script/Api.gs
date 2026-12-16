@@ -209,9 +209,9 @@ function deskBootstrap_(me) {
   var stores = Object.keys(sc.allowed).filter(function (w) { return sc.map.byWZ[w]; }).map(function (w) {
     var s = sc.map.byWZ[w]; return { wz: w, name: String(s.name), company: String(s.company || ''), dm: s.dm, active: s.active };
   }).sort(function (a, b) { return a.name < b.name ? -1 : 1; });
-  var cfg = getCfg_(), run = readTab_(TABS.RUN).slice(-1)[0];
+  var cfg = getCfg_(), run = deskLastRun_();
   var pending = 0;
-  if (me.isAdmin) readTab_(DESK2.REQ).forEach(function (r) { if (String(r[6]) === 'Pending') pending++; });
+  if (me.isAdmin) deskReadFast_(DESK2.REQ).forEach(function (r) { if (String(r[6]) === 'Pending') pending++; });
   return { ok: true, me: me, days: days, carry: carry, stores: stores, tolerance: Number(cfg.TOLERANCE) || 5,
     safeLimit: Number(cfg.SAFE_LIMIT) || 5000, locks: desk2Locks_(), pendingRequests: pending, pendingAdj: me.canApprove ? deskPending_().length : 0, testMode: isTest_(cfg), lastRun: run ? { at: run[0] instanceof Date ? run[0].getTime() : null, msg: String(run[1]).slice(0, 160) } : null };
 }

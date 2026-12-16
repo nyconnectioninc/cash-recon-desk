@@ -142,6 +142,16 @@ function sheetOutboxFlush_() {
           deskSheetStoreSet_(it.payload.wz, it.payload.set);
         } else if (it.kind === 'user_set') {
           deskSheetUserSet_(it.payload.row);
+        } else if (it.kind === 'cfg_set') {
+          var cs = sheet_(TABS.CFG, ['Key', 'Value', 'What it does']), cv = cs.getDataRange().getValues(), cHit = false;
+          for (var ci = 1; ci < cv.length; ci++) if (String(cv[ci][0]).trim() === it.payload.key) { cs.getRange(ci + 1, 2).setValue(it.payload.value); cHit = true; break; }
+          if (!cHit) cs.appendRow([it.payload.key, it.payload.value, '']);
+        } else if (it.kind === 'req_set') {
+          var rs = desk2Tab_(DESK2.REQ, DESK2.REQ_H), rv = rs.getDataRange().getValues(), rHit = false;
+          for (var ri = 1; ri < rv.length; ri++) if (deskEmail_(rv[ri][0]) === it.payload.email) {
+            var st = it.payload.set.slice(); st[2] = new Date(st[2]); rs.getRange(ri + 1, 7, 1, 5).setValues([st]); rHit = true; break;
+          }
+          if (!rHit) throw new Error('request ' + it.key + ' not in Access_Requests');
         } else throw new Error('unknown kind ' + it.kind);
         if (it.payload.activity) { var a = it.payload.activity.slice(); a[0] = new Date(a[0]); actRows.push(a); }
         done.push(it.id);
@@ -182,7 +192,7 @@ function sheetOutboxKick_() {
 /** Rows with edits still waiting for the Sheet, by table — the Sheet→DB sync must not overwrite or delete them.
  *  { daily_log: {'date|wz':1}, deposit_allocations: {id:1}, pending_adjustments: {id:1} } */
 function sheetOutboxPendingKeys_(conf) {
-  var out = { daily_log: {}, deposit_allocations: {}, pending_adjustments: {}, day_locks: {}, stores: {}, users: {} };
+  var out = { daily_log: {}, deposit_allocations: {}, pending_adjustments: {}, day_locks: {}, stores: {}, users: {}, settings: {}, access_requests: {} };
   try {
     (supaReq_(conf, 'get', 'sheet_outbox?done_at=is.null&select=kind,key&limit=5000') || []).forEach(function (r) {
       if (r.kind === 'log_user' || r.kind === 'log_set') out.daily_log[r.key] = 1;
@@ -191,6 +201,8 @@ function sheetOutboxPendingKeys_(conf) {
       else if (r.kind === 'lock_add' || r.kind === 'lock_del') out.day_locks[r.key] = 1;
       else if (r.kind === 'store_set') out.stores[r.key] = 1;
       else if (r.kind === 'user_set') out.users[r.key] = 1;
+      else if (r.kind === 'cfg_set') out.settings[r.key] = 1;
+      else if (r.kind === 'req_set') out.access_requests[r.key] = 1;
     });
   } catch (e) { out.failed = true; }
   return out;
@@ -203,6 +215,8 @@ function sheetOutboxRowKey_(table, r) {
   if (table === 'day_locks') return String(r.date);
   if (table === 'stores') return String(r.wz);
   if (table === 'users') return String(r.email || '').toLowerCase();
+  if (table === 'settings') return String(r.key);
+  if (table === 'access_requests') return String(r.email || '').toLowerCase();
   return null;
 }
 
@@ -607,4 +621,73 @@ function deskSheetUserSet_(row) {
     if (firstEmpty < 0 && !String(v[i][0]).trim()) firstEmpty = i + 1;
   }
   sh.getRange(firstEmpty > 0 ? firstEmpty : sh.getLastRow() + 1, 1, 1, 6).setValues([row.slice(0, 5).concat([row[5] ? new Date(row[5]) : new Date()])]);
+}
+
+/* ================= Phase 3, step 5: settings, access requests, last-run line ================= */
+
+/** "Last recon run" for the dashboard header — kept by logRun in a Script property (no Run_Log read). */
+function deskLastRun_() {
+  try { var j = PropertiesService.getScriptProperties().getProperty('LAST_RUN'); if (j) { var o = JSON.parse(j); return [new Date(o.at), o.msg]; } } catch (e) {}
+  return readTab_(TABS.RUN).slice(-1)[0];
+}
+
+function desk2Settings_(me, b) {
+  if (!me.isAdmin) return { ok: false, error: 'admin_only' };
+  var src = deskSrc_(), vals = {};
+  var t = Number(b.tolerance), l = Number(b.safeLimit);
+  if (b.tolerance !== undefined && !isNaN(t) && t >= 0 && t <= 100) vals.TOLERANCE = String(t);
+  if (b.safeLimit !== undefined && !isNaN(l) && l >= 0) vals.SAFE_LIMIT = String(l);
+  if (src.db) {
+    try {
+      var now = new Date().toISOString(), keys = Object.keys(vals);
+      if (keys.length) {
+        supaReq_(src.conf, 'post', 'settings?on_conflict=key', keys.map(function (k) { return { key: k, value: vals[k], synced_at: now }; }),
+          { Prefer: 'resolution=merge-duplicates,return=minimal' });
+        var out = keys.map(function (k) { return { kind: 'cfg_set', key: k, payload: { key: k, value: vals[k] } }; });
+        out[0].payload.activity = [now, me.name + ' <' + me.email + '>', '', '', '', 'Settings',
+          'Tolerance $' + (b.tolerance == null ? '—' : b.tolerance) + ' · safe limit $' + (b.safeLimit == null ? '—' : b.safeLimit)];
+        supaReq_(src.conf, 'post', 'sheet_outbox', out, { Prefer: 'return=minimal' });
+        sheetOutboxKick_(); deskTabCacheClear_();
+      }
+      var c = getCfg_();
+      return { ok: true, tolerance: Number(c.TOLERANCE) || 5, safeLimit: Number(c.SAFE_LIMIT) || 5000 };
+    } catch (e) { console.log('DB settings failed, using Sheet: ' + e.message); }
+  }
+  return deskViaSheet_(function () { DESK_REQ_ = false; deskTabCacheClear_(); return desk2SettingsSheet_(me, b); });
+}
+
+function desk2Requests_(me) {
+  if (!me.isAdmin) return { ok: false, error: 'admin_only' };
+  var v = deskReadFast_(DESK2.REQ).filter(function (r) { return r[0]; });
+  return { ok: true, requests: v.map(function (r) {
+    return { email: deskEmail_(r[0]), name: String(r[1]), title: String(r[2]), wants: String(r[3]), reason: String(r[4]),
+      at: r[5] instanceof Date ? r[5].getTime() : null, status: String(r[6]), by: String(r[7]) };
+  }).reverse() };
+}
+
+function desk2Decide_(me, b) {
+  if (!me.isAdmin) return { ok: false, error: 'admin_only' };
+  var src = deskSrc_(), email = deskEmail_(b.email);
+  if (src.db) {
+    try {
+      var got = supaReq_(src.conf, 'get', 'access_requests?email=eq.' + encodeURIComponent(email) + '&select=row_key,email,name,requested&order=requested.asc');
+      if (!got || !got.length) throw new Error('request not in database');
+      var r = got[0], now = new Date().toISOString();       // the Sheet path updates the first row for the email: same row
+      var status = b.approve === true ? 'Approved' : b.approve === false ? 'Denied' : 'Pending';
+      supaReq_(src.conf, 'patch', 'access_requests?row_key=eq.' + encodeURIComponent(r.row_key),
+        { status: status, decided_by: me.name, decided_at: now, role: b.role || null, scope: b.scope || null, synced_at: now }, { Prefer: 'return=minimal' });
+      supaReq_(src.conf, 'post', 'sheet_outbox', [{ kind: 'req_set', key: email, payload: { email: email, set: [status, me.name, now, b.role || '', b.scope || ''],
+        activity: [now, me.name + ' <' + me.email + '>', '', '', '', 'Access ' + status.toLowerCase(), email + (b.role ? ' · ' + b.role : '')] } }],
+        { Prefer: 'return=minimal' });
+      sheetOutboxKick_();
+      if (status === 'Approved') {
+        deskSaveUser_(me, { email: email, name: r.name, role: b.role, scope: b.scope, active: true });
+        sendMail_({ to: email, subject: 'You have access to ' + DESK.NAME,
+          htmlBody: '<div style="font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:15px"><p>Hi ' + String(r.name || '').split(' ')[0] + ',</p>' +
+            '<p>Your access to ' + DESK.NAME + ' was approved (' + (b.role || 'Viewer') + ').</p><p><a href="' + DESK2.SITE + '">Sign in here</a> with this email. A code is emailed each time.</p></div>' });
+      }
+      return desk2Requests_(me);
+    } catch (e) { console.log('DB decide request failed, using Sheet: ' + e.message); }
+  }
+  return deskViaSheet_(function () { return desk2DecideSheet_(me, b); });
 }

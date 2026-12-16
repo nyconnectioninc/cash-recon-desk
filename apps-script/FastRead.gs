@@ -3,7 +3,7 @@
  *
  * The dashboard reads Daily_Log, Brinks_Raw, RQ_Raw and Brinks_Pickups from Supabase ONLY when the copy there is
  * at least as new as the Sheet. Otherwise it reads the Sheet exactly as before, so a screen is never older than the Sheet:
- *   - Config DASH_SOURCE = SHEET                       → always the Sheet (off switch)
+ *   - Script property DASH_SOURCE = SHEET              → always the Sheet (off switch)
  *   - last good sync finished > 30 min ago             → Sheet
  *   - the Sheet changed after the last good sync began  → Sheet (dashboard edit, recon run, hand edit), and a sync is
  *                                                        kicked off within a minute so the database catches up
@@ -11,8 +11,7 @@
  */
 
 var DESK_SRC_CACHE_ = null;
-var DESK_WRITE_ACTIONS_ = {   // still Sheet-first. Supabase-first (WriteFirst.gs): saveAdj, decideAdj, allocate, undoAlloc, lockDay, saveContacts, saveStore, saveUser
-   settings: 1, decide: 1 };
+var DESK_WRITE_ACTIONS_ = {};   // Sheet-first edit actions: none left — every dashboard edit saves to Supabase first (WriteFirst.gs)
 var DESK_REQ_ = false;          // true only while serving a dashboard read (doPost); the recon engine always reads the Sheet fresh
 var DESK_TAB_MEMO_ = {};
 var DESK_LOCKS_MEMO_ = null;
@@ -23,6 +22,10 @@ function deskCacheable_(name) { return name === TABS.CFG || name === TABS.MAP ||
 /** Whole-tab values for Users / Store Map / Config during dashboard reads, from a 2-minute cache (the Sheet otherwise). */
 function deskTabValues_(name) {
   if (DESK_TAB_MEMO_[name]) return DESK_TAB_MEMO_[name];
+  if (name !== DESK.USERS && DESK_SRC_CACHE_ && DESK_SRC_CACHE_.db) {          // Store Map / Config straight from the database
+    var dv = deskTabValuesDb_(name);
+    if (dv) { DESK_TAB_MEMO_[name] = dv; return dv; }
+  }
   var c = CacheService.getScriptCache(), key = 'tab2:' + name, v = null, s = null;
   try { s = c.get(key); } catch (e) {}
   if (s) v = JSON.parse(s);
@@ -36,7 +39,30 @@ function deskTabValues_(name) {
 }
 function deskTabCacheClear_() {
   DESK_TAB_MEMO_ = {};
-  try { CacheService.getScriptCache().removeAll(['tab2:' + TABS.CFG, 'tab2:' + TABS.MAP, 'tab2:' + DESK.USERS]); } catch (e) {}
+  try { CacheService.getScriptCache().removeAll(['tab2:' + TABS.CFG, 'tab2:' + TABS.MAP, 'tab2:' + DESK.USERS, 'tabdb:' + TABS.CFG, 'tabdb:' + TABS.MAP]); } catch (e) {}
+}
+
+/** Store Map / Config rebuilt in the Sheet's shape (header row + rows, by header name) from Supabase; 60-s cache. null on failure. */
+function deskTabValuesDb_(name) {
+  var def = SUPA_TABS.filter(function (d) { return d.tab === name; })[0];
+  if (!def) return null;
+  var c = CacheService.getScriptCache(), key = 'tabdb:' + name, s = null;
+  try { s = c.get(key); } catch (e) {}
+  if (s) return JSON.parse(s);
+  try {
+    var rows = deskSupaAll_(DESK_SRC_CACHE_.conf, def.table + '?select=' + def.cols.map(function (x) { return x[1]; }).join(',') + '&order=' + def.key.join(','));
+    var v = [def.cols.map(function (x) { return x[0]; })].concat(rows.map(function (o) {
+      return def.cols.map(function (x) {
+        var val = o[x[1]];
+        if (val === null || val === undefined) return '';
+        if (x[2] === 'b') return val ? 'Y' : 'N';
+        if (x[2] === 'n') return Number(val);
+        return val;
+      });
+    }));
+    try { var j = JSON.stringify(v); if (j.length < 95000) c.put(key, j, 60); } catch (e2) {}
+    return v;
+  } catch (e) { console.log('tab from DB failed (' + name + '): ' + e.message); return null; }
 }
 
 /** Where this request reads from: { db: true, conf, asOf } or { db: false, why }. Decided once per request. */
@@ -44,7 +70,8 @@ function deskSrc_() {
   if (DESK_SRC_CACHE_) return DESK_SRC_CACHE_;
   var src;
   try {
-    if (String(getCfg_().DASH_SOURCE || '').toUpperCase() === 'SHEET') src = { db: false, why: 'DASH_SOURCE = SHEET' };
+    // Off switch: Script property DASH_SOURCE = SHEET (not the Config tab — Config itself is read from the database).
+    if (String(PropertiesService.getScriptProperties().getProperty('DASH_SOURCE') || '').toUpperCase() === 'SHEET') src = { db: false, why: 'DASH_SOURCE = SHEET' };
     else {
       var p = PropertiesService.getScriptProperties();
       var okStart = Number(p.getProperty('SUPA_OK_START') || 0), okEnd = Number(p.getProperty('SUPA_OK_END') || 0);
@@ -87,7 +114,7 @@ function deskReadFast_(tab, filter) {
   var def = SUPA_TABS.filter(function (d) { return d.tab === tab; })[0];
   if (!def) return readTab_(tab);
   var order = { daily_log: 'date,wz', brinks_raw: 'report_date,created_at,row_key', rq_raw: 'business_date,row_key',
-    brinks_pickups: 'ingested,picked_at,row_key' }[def.table] || (def.key === 'hash' ? 'row_key' : def.key.join(','));
+    brinks_pickups: 'ingested,picked_at,row_key', access_requests: 'requested,row_key' }[def.table] || (def.key === 'hash' ? 'row_key' : def.key.join(','));
   var path = def.table + '?select=' + def.cols.map(function (c) { return c[1]; }).join(',') + '&order=' + order + (filter ? '&' + filter : '');
   try {
     return deskSupaAll_(src.conf, path).map(function (o) {

@@ -944,7 +944,7 @@ function folderByPath_(path, create) {
   return f;
 }
 
-function logRun(msg) { try { sheet_(TABS.RUN, ['Time', 'Message']).appendRow([new Date(), String(msg).slice(0, 5000)]); } catch (e) {} console.log(msg); }
+function logRun(msg) { try { sheet_(TABS.RUN, ['Time', 'Message']).appendRow([new Date(), String(msg).slice(0, 5000)]); } catch (e) {} try { PropertiesService.getScriptProperties().setProperty('LAST_RUN', JSON.stringify({ at: Date.now(), msg: String(msg).slice(0, 300) })); } catch (e2) {} console.log(msg); }
 function num_(v) { var n = Number(String(v).replace(/[$,]/g, '')); return isNaN(n) ? 0 : n; }
 function round2_(n) { return Math.round(n * 100) / 100; }
 function addDays_(ymd, n) { var d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }

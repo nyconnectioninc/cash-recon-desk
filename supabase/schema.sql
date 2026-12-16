@@ -273,3 +273,10 @@ grant all on all sequences in schema recon to service_role;
 -- Directory phone numbers (2026-12-16)
 alter table recon.stores add column if not exists sm_phone text;
 alter table recon.stores add column if not exists dm_phone text;
+
+-- Config tab (engine + dashboard settings), 2026-12-16
+create table if not exists recon.settings (
+  key text primary key, value text, note text, synced_at timestamptz not null default now()
+);
+alter table recon.settings enable row level security;
+grant all on recon.settings to service_role;
