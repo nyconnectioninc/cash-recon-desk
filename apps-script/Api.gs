@@ -104,7 +104,7 @@ function deskRequestCode_(raw) {
     var code = String(Math.floor(100000 + Math.random() * 900000));
     cache.put('desk_code:' + email, JSON.stringify({ code: code, tries: 0 }), DESK.CODE_MINUTES * 60);
     cache.put('desk_sent:' + email, '1', 60);
-    MailApp.sendEmail({ to: email, subject: DESK.NAME + ' sign-in code: ' + code,
+    sendMail_({ to: email, subject: DESK.NAME + ' sign-in code: ' + code,   // Outlook relay first (company mail filters trust it), Gmail fallback
       htmlBody: '<div style="font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:15px;color:#1c1c1e">' +
         '<p>Hi ' + user.name.split(' ')[0] + ',</p><p>Your ' + DESK.NAME + ' sign-in code is</p>' +
         '<p style="font-size:30px;font-weight:700;letter-spacing:6px;margin:12px 0">' + code + '</p>' +
