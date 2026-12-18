@@ -566,6 +566,7 @@ function navSave(){
 }
 function navRead(){
   const p=decodeURIComponent(location.hash.replace(/^#\/?/,"")).split("/").filter(Boolean), v=p[0];
+  if(v==="sd"&&/^\d{4}-\d{2}-\d{2}$/.test(p[1]||"")&&p[2]){ S.view=NAV_VIEWS.indexOf("home")>=0?"home":"todo"; S.date=p[1]; S.openAfter=[p[1],p[2]]; return true; }   // link from the alert email: open that store-day
   if(!v||NAV_VIEWS.indexOf(v)<0) return false;
   if(v==="team"&&!(S.me&&S.me.isAdmin)) return false;
   S.view=v; const d=x=>/^\d{4}-\d{2}-\d{2}$/.test(x||"");
@@ -602,6 +603,7 @@ async function start(){
   updating(false);
   if(restored&&S.view!=="day"&&S.view!=="todo"&&S.view!=="store") go(S.view); else softRender();   // go() also starts that screen's loader
   writeCache(); navScroll();
+  if(S.openAfter){ const [d,w]=S.openAfter; S.openAfter=null; setTimeout(()=>rowSheet(d,w),60); }
   prefetch(); if(S.date) setTimeout(()=>prefetchAround(S.date),800);
   _warm=false; setTimeout(warmDays,2500);
 }

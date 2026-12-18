@@ -225,8 +225,15 @@ function deskBootstrap_(me) {
   var cfg = getCfg_(), run = deskLastRun_();
   var pending = 0;
   if (me.isAdmin) deskReadFast_(DESK2.REQ).forEach(function (r) { if (String(r[6]) === 'Pending') pending++; });
-  return { ok: true, me: me, days: days, carry: carry, stores: stores, tolerance: Number(cfg.TOLERANCE) || 5,
+  return { ok: true, feeds: deskFeeds_(latest), me: me, days: days, carry: carry, stores: stores, tolerance: Number(cfg.TOLERANCE) || 5,
     safeLimit: Number(cfg.SAFE_LIMIT) || 5000, locks: desk2Locks_(), storeLocks: desk2StoreLocks_(), pendingRequests: pending, pendingAdj: me.canApprove ? deskPending_().length : 0, testMode: isTest_(cfg), lastRun: run ? { at: run[0] instanceof Date ? run[0].getTime() : null, msg: String(run[1]).slice(0, 160) } : null };
+}
+
+/** When the RQ file and the Brinks reports behind the latest recon day arrived (same Script properties the alert email uses). */
+function deskFeeds_(bizDate) {
+  if (!bizDate) return null;
+  var p = PropertiesService.getScriptProperties();
+  return { date: bizDate, rqAt: Number(p.getProperty('rq_recv_' + bizDate)) || null, brAt: Number(p.getProperty('br_recv_' + addDays_(bizDate, 1))) || null };
 }
 
 function deskDay_(me, date) {

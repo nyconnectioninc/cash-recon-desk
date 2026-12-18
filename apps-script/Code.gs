@@ -660,6 +660,7 @@ function engineEnd_() {
 
 // ───────────────────────── ALERT ─────────────────────────
 var EMAIL_LOGO = 'https://nyconnectioninc.github.io/cash-recon-desk/email-logo.png';
+var DESK_SITE_ = 'https://nyconnectioninc.github.io/cash-recon-desk/';
 /** When the Brinks reports and the RQ file behind a recon day arrived (falls back to Run_Log load times). */
 function reportTimes_(bizDate) {
   var p = PropertiesService.getScriptProperties(), tz = Session.getScriptTimeZone(), rd = addDays_(bizDate, 1);
@@ -715,7 +716,8 @@ function sendAlert_(bizDate, opts) {
       '<table cellpadding="6" style="border-collapse:collapse;font:13px Arial">' +
       '<tr style="background:#f1f3f4"><th align="left">Store</th><th align="left">DM</th><th align="right">RQ</th><th align="right">Brinks</th><th align="right">Diff</th><th align="left">Notes</th></tr>';
     rows.sort(function (a, b) { return Math.abs(b[7]) - Math.abs(a[7]); }).forEach(function (r) {
-      h += '<tr style="border-top:1px solid #e0e0e0"><td>' + r[2] + ' <span style="color:#888">' + r[1] + '</span></td><td>' + r[4] +
+      var link = DESK_SITE_ + '#sd/' + bizDate + '/' + encodeURIComponent(r[1]);   // opens this store-day in the Cash Recon Desk
+      h += '<tr style="border-top:1px solid #e0e0e0"><td><a href="' + link + '" style="color:#1a56db;text-decoration:none;font-weight:bold">' + r[2] + '</a> <span style="color:#888">' + r[1] + '</span></td><td>' + r[4] +
         '</td><td align="right">' + money(r[5]) + '</td><td align="right">' + money(r[6]) + '</td><td align="right"><b>' + money(r[7]) +
         '</b></td><td style="color:#666">' + (r[10] || '') + '</td></tr>';
     });
@@ -737,7 +739,7 @@ function sendAlert_(bizDate, opts) {
     table('🔵 Brinks bag, no RQ cashout', '#1a73e8', groups['BRINKS ONLY']) +
     table('🟡 Reconciled within $' + cfg.TOLERANCE + ' (coins, FYI — counted as matched)', '#9aa0a6', groups.MINOR) +
     table('✅ Resolved — late drop nets out', '#188038', groups.NETTED) +
-    '<p style="color:#888;font-size:12px;margin-top:20px">Log manual adjustments in Daily_Log (Manual Adj $ / Adj Reason). They are never overwritten.</p></div>';
+    '<p style="color:#888;font-size:12px;margin-top:20px">Tap a store name to open that store-day in the <a href="' + DESK_SITE_ + '" style="color:#1a56db">Cash Recon Desk</a> and resolve it there.</p></div>';
   var uniq = function (l) { return l.join(',').split(/[,;\s]+/).map(function (e) { return e.trim().toLowerCase(); }).filter(function (e, i, a) { return /@/.test(e) && a.indexOf(e) === i; }); };
   var smap = loadStoreMap_(), dms = [];
   log.forEach(function (r) { var s = smap.byWZ[r[1]]; if (s && s.dmEmail) dms.push(s.dmEmail); });
