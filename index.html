@@ -600,12 +600,12 @@ function prefetchAround(d){
   if(i<0) return;
   fetchDays([i+1,i+2,i+3,i-1,i-2].map(k=>list[k])).then(()=>{ if(S.view==="day"&&S.date===d) softRender(); });
 }
-/* After sign-in: pull the last 60 business days in the background (2 requests), so jumping anywhere in that window is instant. */
+/* After sign-in: pull the last 60 business days in the background (3 requests), so jumping anywhere in that window is instant. */
 let _warm=false;
 async function warmDays(){
   if(_warm||!S.boot) return; _warm=true;
   const list=(S.boot.days||[]).slice(0,60).map(x=>x.date);
-  for(let i=0;i<list.length;i+=31){ await fetchDays(list.slice(i,i+31)); }
+  for(let i=0;i<list.length;i+=20){ await fetchDays(list.slice(i,i+20)); }   // 3 requests of ~1 MB each, newest first
   if(S.view==="store"||S.view==="day") softRender();
 }
 async function loadDay(d,force){
