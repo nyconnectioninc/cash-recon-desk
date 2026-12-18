@@ -47,6 +47,8 @@ function desk2Route_(me, b) {
     case 'allocate':    return desk2Allocate_(me, b);
     case 'undoAlloc':   return desk2UndoAlloc_(me, String(b.id || ''));
     case 'lockDay':     return desk2Lock_(me, String(b.date || ''), b.lock !== false);
+    case 'lockStore':   return desk2StoreLock_(me, String(b.date || ''), String(b.wz || ''), b.lock !== false);
+    case 'storeHealth': return desk2StoreHealth_(me);
     case 'settings':    return desk2Settings_(me, b);
     case 'saveStore':   return desk2SaveStore_(me, b);
     case 'requests':    return desk2Requests_(me);
@@ -92,7 +94,7 @@ function desk2Range_(me, from, to) {
         r.adj === '' ? '' : r.adj, r.adjReason, r.adjBy, r.note, al.map(function (a) { return a.kind + ':' + a.id + ':' + (a.excused ? 1 : 0); }).join(',')];
     });
   return { ok: true, from: from, to: to, cols: ['date', 'wz', 'store', 'dm', 'company', 'rq', 'brinks', 'diff', 'status', 'finalDiff', 'finalStatus', 'adj', 'adjReason', 'adjBy', 'note', 'alloc'],
-    rows: rows, allocs: allocs.filter(function (a) { return sc.allowed[a.wz] && a.date >= addDays_(from, -14) && a.date <= to; }), locks: desk2Locks_() };
+    rows: rows, allocs: allocs.filter(function (a) { return sc.allowed[a.wz] && a.date >= addDays_(from, -14) && a.date <= to; }), locks: desk2Locks_(), storeLocks: desk2StoreLocks_() };
 }
 
 /* ---------- Safe Tracker (bag level: Deposit Report barcodes vs Pick up & Delivery barcodes) ---------- */
@@ -273,8 +275,7 @@ function desk2AllocateSheet_(me, b) {   // Sheet path; desk2Allocate_ (WriteFirs
   if (!days.length) return { ok: false, error: 'pick_days' };
   if (kind === 'combo' && !reason) return { ok: false, error: 'reason_required' };
   if (!deskScope_(me).allowed[wz]) return { ok: false, error: 'not_allowed' };
-  var locks = desk2Locks_();
-  if (locks[dep] || days.some(function (d) { return locks[d]; })) return { ok: false, error: 'day_locked' };
+  if (deskLockedFor_(dep, wz) || days.some(function (d) { return deskLockedFor_(d, wz); })) return { ok: false, error: 'day_locked' };
   var lock = deskLock_(); if (!lock) return { ok: false, error: 'busy' };
   try {
     var sh = sheet_(TABS.LOG, LOG_HEADERS), v = sh.getDataRange().getValues(), idx = {};
@@ -314,8 +315,7 @@ function desk2UndoAllocSheet_(me, id) {   // Sheet path; desk2UndoAlloc_ (WriteF
   var a = desk2Tab_(DESK2.ALLOC, DESK2.ALLOC_H), av = a.getDataRange().getValues(), items = [];
   for (var i = 1; i < av.length; i++) if (String(av[i][0]) === id && String(av[i][9]) !== 'Undone') items.push({ r: i + 1, wz: String(av[i][1]), date: normDate_(av[i][4]), amt: Number(av[i][5]) || 0 });
   if (!items.length) return { ok: false, error: 'not_found' };
-  var locks = desk2Locks_();
-  if (items.some(function (x) { return locks[x.date]; })) return { ok: false, error: 'day_locked' };
+  if (items.some(function (x) { return deskLockedFor_(x.date, x.wz); })) return { ok: false, error: 'day_locked' };
   var lock = deskLock_(); if (!lock) return { ok: false, error: 'busy' };
   try {
     var sh = sheet_(TABS.LOG, LOG_HEADERS), v = sh.getDataRange().getValues(), tol = Number(getCfg_().TOLERANCE) || 5;

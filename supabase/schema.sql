@@ -280,3 +280,12 @@ create table if not exists recon.settings (
 );
 alter table recon.settings enable row level security;
 grant all on recon.settings to service_role;
+
+-- Store-by-store day close + paused stores (2026-12-17)
+alter table recon.stores add column if not exists paused_until date;
+create table if not exists recon.store_day_locks (
+  date date not null, wz text not null, closed_by text, closed_at timestamptz, synced_at timestamptz not null default now(),
+  primary key (date, wz)
+);
+alter table recon.store_day_locks enable row level security;
+grant all on recon.store_day_locks to service_role;

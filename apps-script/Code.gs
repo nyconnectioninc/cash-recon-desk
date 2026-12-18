@@ -529,6 +529,7 @@ function reconcileCore(bizDate, rqRows, brRows, map, opt) {
   var rows = [], summary = {};
   stores.forEach(function (w) {
     var s = map.byWZ[w];
+    if (s.pausedUntil && bizDate < s.pausedUntil) return;   // paused (Store Map 'Paused Until')
     var noSafe = !s.active && !brBy[w];          // no live Brinks safe: still log RQ cashouts (info only, not an exception)
     if (noSafe && rqBy[w] === undefined) return;
     var hasRQ = rqBy[w] !== undefined, r = round2_(rqBy[w] || 0), b = round2_(brBy[w] || 0), d = round2_(b - r);
@@ -880,13 +881,14 @@ function loadStoreMap_() {
   var h = rows[0].map(String), c = function (n) { return h.indexOf(n); };
   var iN = c('Store Name'), iCo = c('Brand'), iDM = c('DM'), iDE = c('DM Email'), iA = c('Active'), iB = c('Brinks Store ID'),
       iL = c('Brinks Location Name'), iW = c('WZ Store ID'), iLN = c('Brinks ID'), iDA = c('Deposits At'),
-      iSM = c('Store Manager'), iSE = c('SM Email');
+      iSM = c('Store Manager'), iSE = c('SM Email'), iPU = c('Paused Until');
   var byWZ = {}, byBrinksId = {}, byLocNum = {}, redirect = {};
   rows.slice(1).forEach(function (r) {
     var w = String(r[iW]).trim(); if (!w) return;
     byWZ[w] = { name: r[iN], company: r[iCo], dm: String(r[iDM]).trim(), dmEmail: String(r[iDE]).trim(), active: String(r[iA]).trim().toUpperCase() === 'Y',
       brinksId: String(r[iB]).trim(), location: String(r[iL]).trim(),
-      sm: iSM >= 0 ? String(r[iSM]).trim() : '', smEmail: iSE >= 0 ? String(r[iSE]).trim() : '' };
+      sm: iSM >= 0 ? String(r[iSM]).trim() : '', smEmail: iSE >= 0 ? String(r[iSE]).trim() : '',
+      pausedUntil: iPU >= 0 && r[iPU] ? normDate_(r[iPU]) : '' };   // store left out of recon, alerts and the dashboard for business days before this date
     if (byWZ[w].brinksId) (byBrinksId[byWZ[w].brinksId] = byBrinksId[byWZ[w].brinksId] || []).push(w);
     var ln = iLN >= 0 ? String(r[iLN]).trim() : '';
     if (/^\d+$/.test(ln)) byLocNum[ln] = w;

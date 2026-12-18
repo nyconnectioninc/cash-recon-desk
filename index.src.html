@@ -440,6 +440,7 @@ async function api(action,payload){
       const res=await fetch(API_URL,{method:"POST",body:JSON.stringify(Object.assign({action,token:S.token},payload||{}))});
       j=await res.json();
     }catch(e){ return {ok:false,error:"network"}; }
+    if(j&&j.storeLocks&&S.boot&&action!=="bootstrap") S.boot.storeLocks=j.storeLocks;
     if(j && j.error==="signed_out"){ signOut("Your session ended. Sign in again."); }
     if(!(j && j.error==="busy") || k>=waits.length) return j;
     toast("Recon is updating. Saving automatically…");
@@ -711,7 +712,7 @@ function rowHtml(r){
     <span class="dm">${esc(r.dm)}</span>
     <span class="r num c-rq">${money(r.rq)}</span><span class="r num c-br">${money(r.brinks)}</span>
     <span class="r num c-diff ${d<-0.004?"neg":d>0.004?"pos":""}">${Math.abs(d)<0.005?"—":money(d,1)}</span>
-    <span class="cell-st">${r.adj!==""||r.note?'<span class="adjdot" title="Has an adjustment or note"></span>':""}${pill(r)}</span></button>`;
+    <span class="cell-st">${storeLock(r.date,r.wz)&&!isDayLocked(r.date)?'<span title="Store-day closed" style="font-size:12px">🔒</span>':""}${r.adj!==""||r.note?'<span class="adjdot" title="Has an adjustment or note"></span>':""}${pill(r)}</span></button>`;
 }
 
 /* ---------- Still open ---------- */
@@ -727,14 +728,26 @@ function viewOpen(){
 }
 
 /* ---------- Stores ---------- */
+async function loadHealth(force){ if((S.health&&!force)||S.healthBusy) return; S.healthBusy=1; const r=await api("storeHealth"); S.healthBusy=0; if(r.ok){ S.health=r.stores; if(S.view==="stores") render(); } else toast(errText(r)); }
 function viewStores(){
-  const q=S.q.toLowerCase(), st=S.boot.stores.filter(s=>!q||`${s.name} ${s.wz} ${s.dm} ${s.company}`.toLowerCase().includes(q));
-  const latest=S.days[S.boot.days[0]&&S.boot.days[0].date], idx={}; (latest?latest.rows:[]).forEach(r=>idx[r.wz]=r);
-  return `<div class="top"><div><div class="eyebrow">${S.boot.stores.length} STORES</div><h1>Stores</h1><p class="sub">Tap a store for its day-by-day history.</p></div></div>
-  <div class="toolbar"><label class="search">${IC.search}<input id="q" placeholder="Search stores" value="${esc(S.q)}" aria-label="Search stores"></label></div>
-  <div class="tbl"><div class="th"><span>Store</span><span>DM</span><span class="r"></span><span class="r"></span><span class="r">Latest diff</span><span class="r">Latest status</span></div>
-  ${st.map(s=>{ const r=idx[s.wz]; return `<button class="tr" data-store="${s.wz}"><span class="st"><b>${esc(s.name)}</b><small>${esc(s.wz)} · ${esc(s.company)}${s.active?"":" · not live"}</small></span><span class="dm">${esc(s.dm)}</span><span class="c-rq"></span><span class="c-br"></span>
-    <span class="r num c-diff">${r?(Math.abs(r.finalDiff)<.005?"—":money(r.finalDiff,1)):""}</span><span class="cell-st">${r?pill(r):'<span class="pill p-none">—</span>'}</span></button>`; }).join("")||`<div class="empty"><b>No stores match</b></div>`}</div>`;
+  const q=S.q.toLowerCase(), H=S.health, sort=S.storeSort||"worst";
+  let st=S.boot.stores.filter(s=>!q||`${s.name} ${s.wz} ${s.dm} ${s.company}`.toLowerCase().includes(q));
+  if(!H) setTimeout(()=>loadHealth(),0);
+  const h=w=>(H&&H[w])||{open:0,openAmt:0,oldest:"",last:"",days:0};
+  if(H&&sort==="worst") st=st.slice().sort((a,b)=>h(b.wz).openAmt-h(a.wz).openAmt||h(b.wz).open-h(a.wz).open||a.name.localeCompare(b.name));
+  const clean=H?st.filter(s=>!h(s.wz).open&&h(s.wz).days).length:0;
+  const status=s=>{ if(s.pausedUntil&&s.pausedUntil>ymd(new Date())) return `<span class="pill p-none">Paused until ${dayLabel(s.pausedUntil)}</span>`;
+    if(!H) return '<span class="pill p-none">…</span>'; const x=h(s.wz);
+    if(!x.days) return '<span class="pill p-none">No history</span>';
+    if(!x.open) return '<span class="pill" style="--c:var(--green);background:color-mix(in srgb,var(--green) 16%,transparent);color:var(--green)">✓ All reconciled</span>';
+    return `<span class="pill" style="background:color-mix(in srgb,var(--red) 14%,transparent);color:var(--red)">${x.open} open · since ${dayLabel(x.oldest)}</span>`; };
+  return `<div class="top"><div><div class="eyebrow">${S.boot.stores.length} STORES${H?` · ${clean} FULLY RECONCILED`:""}</div><h1>Stores</h1><p class="sub">Status covers each store's whole history. A store turns green only when every day on record is reconciled. Tap a store for its day-by-day history.</p></div></div>
+  <div class="toolbar"><label class="search">${IC.search}<input id="q" placeholder="Search stores" value="${esc(S.q)}" aria-label="Search stores"></label>
+    <div class="seg">${[["worst","Most open first"],["name","A–Z"]].map(([k,l])=>`<button data-ssort="${k}" aria-pressed="${sort===k}">${l}</button>`).join("")}</div></div>
+  <div class="tbl"><div class="th"><span>Store</span><span>DM</span><span class="r">Open days</span><span class="r">Oldest open</span><span class="r">Open $</span><span class="r">History status</span></div>
+  ${st.map(s=>{ const x=h(s.wz); return `<button class="tr" data-store="${s.wz}"><span class="st"><b>${esc(s.name)}</b><small>${esc(s.wz)} · ${esc(s.company)}${s.active?"":" · not live"}</small></span><span class="dm">${esc(s.dm)}</span>
+    <span class="r num c-rq">${H?(x.open||"—"):""}</span><span class="r c-br" style="font-size:13px">${H&&x.oldest?dayLabel(x.oldest):""}</span>
+    <span class="r num c-diff ${x.openAmt?"neg":""}">${H?(x.openAmt?money(x.openAmt):"—"):""}</span><span class="cell-st">${status(s)}</span></button>`; }).join("")||`<div class="empty"><b>No stores match</b></div>`}</div>`;
 }
 
 /* ---------- Reports ---------- */
@@ -967,7 +980,7 @@ async function rowSheet(date,wz){
   const r=(day&&day.rows||[]).find(x=>x.wz===wz) || (S.boot.carry||[]).find(x=>x.wz===wz&&x.date===date); if(!r) return;
   S.sel={date,wz}; document.querySelectorAll(".tr").forEach(x=>x.classList.toggle("sel",x.dataset.row===date+"|"+wz));
   document.querySelectorAll(".ti").forEach(x=>{ const on=x.dataset.trow===date+"|"+wz; x.classList.toggle("sel",on); if(on&&inPane()) x.scrollIntoView({block:"nearest"}); });
-  const bags=(day&&day.bags[wz])||[], cash=(day&&day.cash[wz])||[], can=S.me.canEdit&&!isLocked(date);
+  const bags=(day&&day.bags[wz])||[], cash=(day&&day.cash[wz])||[], can=S.me.canEdit&&!isLocked(date,wz), sLk=storeLock(date,wz), canRe=S.me.isAdmin||S.me.canReopen;
   const fmtT=t=>typeof t==="number"?new Date(t).toLocaleString("en-US",{month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit"}):esc(t);
   openSheet(`<div class="sh-head"><div><div class="eyebrow">${dayLabel(date,true).toUpperCase()}</div><h2 id="sh-t">${esc(r.store)}</h2></div><button class="iconbtn" data-close aria-label="Close">${IC.x}</button></div>
   <div class="sh-body">
@@ -997,8 +1010,11 @@ async function rowSheet(date,wz){
       <label>Note<textarea id="a-note" placeholder="What happened, who confirmed it">${esc(r.note)}</textarea></label>
       <p class="err" id="a-err"></p><button class="btn primary" type="submit">Save</button>
       <p class="fine">Adjustment is added to the difference. If the result is within the $${S.boot.tolerance} tolerance, the store shows Resolved. The engine never overwrites these fields. Money that belongs to other days goes through <b>Split</b>, not here. Over $100 needs a note; over $1,000 needs admin approval.</p></form>`
-    :`<p class="fine">${isLocked(date)?`🔒 ${lockedMsg(date)}. Reopen the day to change it.`:"View only. Ask an editor to log adjustments."}</p>`}
+    :`<p class="fine">${isLocked(date,wz)?`🔒 ${lockedMsg(date,wz)}. Reopen it to change anything.`:"View only. Ask an editor to log adjustments."}</p>`}
+    ${S.me.canEdit&&!isDayLocked(date)?`<div class="lockbar ${sLk?"on":""}" style="margin:0"><span>${sLk?`🔒 <b>This store's day is closed.</b>`:"Done with this store for the day? Close it so nobody changes it by mistake. Other stores stay open."}</span>${sLk?(canRe?`<button class="btn" id="s-unlock">Reopen store-day</button>`:""):`<button class="btn" id="s-lock">Close store-day</button>`}</div>`:""}
   </div>`);
+  const slb=$("s-lock"); if(slb) slb.onclick=()=>{ slb.disabled=true; setStoreLock(date,wz,true); };
+  const sub=$("s-unlock"); if(sub) sub.onclick=()=>{ sub.disabled=true; setStoreLock(date,wz,false); };
   const tsp=$("to-sp"); if(tsp) tsp.onclick=()=>{ closeSheet(); openStorePage(wz); };
   sheetEl().querySelectorAll("[data-padj]").forEach(b=>b.onclick=async()=>{ b.disabled=true;
     const x=await api("decideAdj",{id:b.dataset.padj,approve:b.dataset.ok==="1"}); if(!x.ok){ toast(errText(x)); b.disabled=false; return; }
@@ -1069,28 +1085,35 @@ const REASONS = ["Store closed / holiday","Brinks missed pickup","Safe or bag ma
 const EXCUSED = REASONS.slice(0,3);
 const ymd = d => d.toISOString().slice(0,10);
 const addD = (s,n) => { const d=new Date(s+"T12:00:00Z"); d.setUTCDate(d.getUTCDate()+n); return ymd(d); };
-const isLocked = d => !!(S.boot && S.boot.locks && S.boot.locks[d]);
-const lockedMsg = d => { const l=S.boot.locks[d]; return `Closed by ${esc(l.by)}${l.at?` on ${new Date(l.at).toLocaleDateString("en-US",{month:"numeric",day:"numeric"})}`:""}`; };
+const isDayLocked = d => !!(S.boot && S.boot.locks && S.boot.locks[d]);
+const storeLock = (d,wz) => wz && S.boot && S.boot.storeLocks ? S.boot.storeLocks[d+"|"+wz] : null;
+const isLocked = (d,wz) => isDayLocked(d) || !!storeLock(d,wz);
+const lockedMsg = (d,wz) => { const l=(S.boot.locks||{})[d]||storeLock(d,wz); if(!l) return ""; return `${isDayLocked(d)?"Day":"Store-day"} closed by ${esc(l.by)}${l.at?` on ${new Date(l.at).toLocaleDateString("en-US",{month:"numeric",day:"numeric"})}`:""}`; };
 async function getRange(from,to){
   const k=from+"|"+to; S.range=S.range||{};
   if(S.range[k]) return S.range[k];
   const r=await api("range",{from,to}); if(!r.ok){ toast(errText(r)); return null; }
   const c=r.cols; r.list=r.rows.map(a=>{ const o={}; c.forEach((k,i)=>o[k]=a[i]); return o; });
+  if(r.storeLocks&&S.boot) S.boot.storeLocks=r.storeLocks;
   S.range[k]=r; return r;
 }
-function dropCaches(){ S.range={}; S.safe=null; S.hcache={}; S.heatData=null; S.dmData=null; }
+function dropCaches(){ S.range={}; S.safe=null; S.hcache={}; S.heatData=null; S.dmData=null; S.health=null; }
 
 /* ---------- Close / reopen day ---------- */
 function lockBar(){
-  const d=S.date, l=isLocked(d);
+  const d=S.date, l=isDayLocked(d);
   if(!S.me.canEdit && !l) return "";
   const canRe = S.me.isAdmin||S.me.canReopen;
   const btn = l ? (canRe?`<button class="btn" id="unlock">Reopen day</button>`:"") : `<button class="btn" id="lockday">Close day</button>`;
-  return `<div class="lockbar ${l?"on":""}"><span>${l?`🔒 <b>Day closed.</b> ${lockedMsg(d)}. Adjustments are locked${canRe?"; reopen to change anything":""}.`:"Close the day once every exception is explained. Closing locks edits; only an Admin (or an Editor allowed to reopen) can reopen."}</span>${btn}</div>`;
+  return `<div class="lockbar ${l?"on":""}"><span>${l?`🔒 <b>Day closed.</b> ${lockedMsg(d)}. Adjustments are locked${canRe?"; reopen to change anything":""}.`:"Close the day once every exception is explained, or close stores one at a time from each store\u2019s panel. Closing locks edits; only an Admin (or an Editor allowed to reopen) can reopen."}</span>${btn}</div>`;
 }
 async function setLock(lock){
   const r=await api("lockDay",{date:S.date,lock}); if(!r.ok){ toast(errText(r)); return; }
   S.boot.locks=r.locks; toast(lock?"Day closed":"Day reopened"); render();
+}
+async function setStoreLock(date,wz,lock){
+  const r=await api("lockStore",{date,wz,lock}); if(!r.ok){ toast(errText(r)); return; }
+  S.boot.storeLocks=r.storeLocks; S.health=null; toast(lock?"Store-day closed":"Store-day reopened"); render(); rowSheet(date,wz);
 }
 
 /* ---------- Combined deposit + extra-$ matcher (store panel) ---------- */
@@ -1101,7 +1124,7 @@ function bestSubset(cands, extra, tol){
   return best;
 }
 function allocHtml(r, hist, allocs){
-  if(!S.me.canEdit || isLocked(r.date)) return "";
+  if(!S.me.canEdit || isLocked(r.date,r.wz)) return "";
   const tol=S.boot.tolerance, extra=r.finalDiff;
   const own=(allocs||[]).filter(a=>a.depDate===r.date||a.date===r.date);
   const ids=[...new Set(own.map(a=>a.id))];
@@ -1109,7 +1132,7 @@ function allocHtml(r, hist, allocs){
     return `<div class="mini-r"><span><b>${id.startsWith("CD")?"Combined deposit":"Matched extra $"}</b> · ${esc(dep.reason)}${dep.excused?' <span class="pill p-ok">excused</span>':""}</span><button class="btn" data-undo="${esc(id)}">Undo</button>
       <small>${it.filter(a=>a.amount>0).map(a=>`${dayLabel(a.date)} ${money(a.amount)}`).join(" · ")} ← from ${dayLabel(dep.depDate)} · ${esc(dep.by)}</small></div>`; }).join("")}</div></div>`:"";
   if(extra<=tol || !hist) return h;
-  const cands=hist.filter(x=>x.date<r.date && x.date>=addD(r.date,-14) && isOpen(x) && x.finalDiff<-tol && !isLocked(x.date))
+  const cands=hist.filter(x=>x.date<r.date && x.date>=addD(r.date,-14) && isOpen(x) && x.finalDiff<-tol && !isLocked(x.date,x.wz))
     .map(x=>({date:x.date, need:Math.round(-x.finalDiff*100)/100, st:baseStatus(x)})).sort((a,b)=>a.date<b.date?-1:1);
   if(!cands.length) return h+`<div class="card" style="font-size:13px;color:var(--muted)">This store is ${money(extra)} over, but has no open short or missing days in the 2 weeks before. If it's a mistake, log an adjustment below.</div>`;
   const best=bestSubset(cands,extra,tol), run=[]; for(let i=cands.length-1;i>=0&&cands[i].st==="MISSING DEPOSIT";i--) run.unshift(cands[i]);
@@ -1228,7 +1251,7 @@ function viewCal(){
     if(/RESOLVED/.test(fs)) return /late drop/.test(fs)?"var(--accent)":"var(--green)"; return (STATUS[baseStatus(r)]||{}).color||"var(--green)"; };
   let cells=""; for(let i=0;i<startDow;i++) cells+=`<span></span>`;
   for(let i=1;i<=nDays;i++){ const ds=month+"-"+String(i).padStart(2,"0"), r=by[ds], c=color(r);
-    cells+=`<button class="cal-d ${r?"":"none"}" ${r?`data-row="${ds}|${wz}"`:"disabled"} style="${c?`--c:${c}`:""}"><b>${i}</b>${r&&r.status!=="NO ACTIVITY"?`<small class="num">${Math.abs(r.finalDiff)<.005?"✓":money(r.finalDiff,1).replace(".00","")}</small>`:""}${isLocked(ds)?'<i class="lk">🔒</i>':""}</button>`; }
+    cells+=`<button class="cal-d ${r?"":"none"}" ${r?`data-row="${ds}|${wz}"`:"disabled"} style="${c?`--c:${c}`:""}"><b>${i}</b>${r&&r.status!=="NO ACTIVITY"?`<small class="num">${Math.abs(r.finalDiff)<.005?"✓":money(r.finalDiff,1).replace(".00","")}</small>`:""}${isLocked(ds,wz)?'<i class="lk">🔒</i>':""}</button>`; }
   const ml=first.toLocaleDateString("en-US",{month:"long",year:"numeric"}), prev=addD(month+"-15",-30).slice(0,7), next=addD(month+"-15",30).slice(0,7);
   const list=Object.values(by).filter(r=>r.status!=="NO ACTIVITY").sort((a,b)=>a.date<b.date?1:-1);
   return `<div class="top"><div><div class="eyebrow">STORE CALENDAR</div><h1>${esc(s?s.name:"")}</h1><p class="sub">${esc(wz)} · ${esc(s?s.dm:"")}</p></div>
@@ -1465,18 +1488,24 @@ function viewDms(){
 }
 
 /* ---------- C · Store × day heatmap ---------- */
+function heatDays(){
+  if(S.heatFrom&&S.heatTo){ const out=[]; let d=S.heatFrom; while(d<=S.heatTo&&out.length<62){ out.push(d); d=addD(d,1); } return out; }
+  return S.boot.days.slice(0,S.heatN||7).map(x=>x.date).reverse();
+}
 async function loadHeat(){
-  const n=S.heatN||7, d=S.boot.days.slice(0,n).map(x=>x.date); if(!d.length) return;
-  const k=d[d.length-1]+"|"+d[0]; if(S.heatData&&S.heatData.k===k) return;
-  const r=await getRange(d[d.length-1],d[0]); if(r){ S.heatData={k,days:d.slice().reverse(),r}; if(S.view==="heat") render(); }
+  const d=heatDays(); if(!d.length) return;
+  const k=d[0]+"|"+d[d.length-1]; if(S.heatData&&S.heatData.k===k) return;
+  S.heatData=null; const r=await getRange(d[0],d[d.length-1]); if(r){ S.heatData={k,days:d,r}; if(S.view==="heat") render(); }
 }
 function viewHeat(){
-  const n=S.heatN||7, all=!!S.heatAll, H=S.heatData;
-  const head=`<div class="top"><div><div class="eyebrow">LAST ${n} BUSINESS DAYS · WORST FIRST</div><h1>Every store, every day</h1>
+  const n=S.heatN||7, all=!!S.heatAll, H=S.heatData, custom=!!(S.heatFrom&&S.heatTo), want=heatDays();
+  const last=S.boot.days[0]?S.boot.days[0].date:ymd(new Date());
+  const head=`<div class="top"><div><div class="eyebrow">${custom?`${dayLabel(want[0]).toUpperCase()} – ${dayLabel(want[want.length-1]).toUpperCase()} · ${want.length} DAYS`:`LAST ${n} BUSINESS DAYS`} · WORST FIRST</div><h1>Every store, every day</h1>
     <p class="sub">Red = no deposit. Tap any square to open that store-day.</p></div>
-    <div class="toolbar" style="margin:0"><div class="seg">${[7,14].map(k=>`<button data-hn="${k}" aria-pressed="${n===k}">${k} days</button>`).join("")}</div>
+    <div class="toolbar" style="margin:0"><div class="seg">${[7,14,30].map(k=>`<button data-hn="${k}" aria-pressed="${!custom&&n===k}">${k} days</button>`).join("")}</div>
+    <label class="rep-in">From<input type="date" id="hm-f" value="${S.heatFrom||want[0]||""}" max="${last}"></label><label class="rep-in">To<input type="date" id="hm-t" value="${S.heatTo||want[want.length-1]||""}" max="${last}"></label>
     <div class="seg">${[[0,"With issues"],[1,"All stores"]].map(([k,l])=>`<button data-hall="${k}" aria-pressed="${all===!!k}">${l}</button>`).join("")}</div>${dmPick()}</div></div>`;
-  if(!H||H.days.length!==Math.min(n,S.boot.days.length)) return head+`<div class="heat"><div class="empty"><b>Loading…</b></div></div>`;
+  if(!H||H.k!==want[0]+"|"+want[want.length-1]) return head+`<div class="heat"><div class="empty"><b>Loading…</b></div></div>`;
   const by={}; H.r.list.forEach(r=>{ if(S.dm&&String(r.dm).trim()!==S.dm) return; const s=by[r.wz]=by[r.wz]||{wz:r.wz,name:r.store,dm:r.dm,d:{},open:0,amt:0,late:0};
     s.d[r.date]=r; if(isOpen(r)){ s.open++; s.amt+=Math.abs(r.finalDiff); } else if(kindOf(r)==="late") s.late++; });
   let rows=Object.values(by); if(!all) rows=rows.filter(s=>s.open||s.late);
@@ -1510,10 +1539,10 @@ function storeFix(rows){
   if(!open.length) return {kind:"ok"};
   const overs=open.filter(x=>x.finalDiff>tol).sort((a,b)=>a.date<b.date?1:-1);
   for(const o of overs){
-    const cands=rows.filter(x=>x.date<o.date&&x.date>=addD(o.date,-14)&&isOpen(x)&&x.finalDiff<-tol&&!isLocked(x.date))
+    const cands=rows.filter(x=>x.date<o.date&&x.date>=addD(o.date,-14)&&isOpen(x)&&x.finalDiff<-tol&&!isLocked(x.date,x.wz))
       .map(x=>({date:x.date,need:Math.round(-x.finalDiff*100)/100,st:baseStatus(x)})).sort((a,b)=>a.date<b.date?-1:1);
     const best=cands.length?bestSubset(cands,o.finalDiff,tol):null;
-    if(best&&!isLocked(o.date)) return {kind:"match",dep:o,best};
+    if(best&&!isLocked(o.date,o.wz)) return {kind:"match",dep:o,best};
     if(cands.length) return {kind:"combo",dep:o,cands};
   }
   const srt=open.slice().sort((a,b)=>a.date<b.date?-1:1), amt=open.reduce((t,x)=>t+Math.abs(x.finalDiff),0);
@@ -1575,7 +1604,9 @@ function bindV3(){
   const m=$("main");
   m.querySelectorAll("[data-dmn]").forEach(x=>x.onclick=()=>{ S.dmN=Number(x.dataset.dmn); render(); if(S.dmN===7&&!S.dmData) loadDmRange(); });
   m.querySelectorAll("[data-dmgo]").forEach(x=>x.onclick=()=>{ S.dm=x.dataset.dmgo; S.todoF="today"; S.sel=null; go("todo"); });
-  m.querySelectorAll("[data-hn]").forEach(x=>x.onclick=()=>{ S.heatN=Number(x.dataset.hn); render(); loadHeat(); });
+  m.querySelectorAll("[data-hn]").forEach(x=>x.onclick=()=>{ S.heatN=Number(x.dataset.hn); S.heatFrom=S.heatTo=null; render(); loadHeat(); });
+  const hmf=$("hm-f"), hmt=$("hm-t"), hmGo=()=>{ let f=hmf.value, t=hmt.value; if(!f||!t) return; if(f>t){ const x=f; f=t; t=x; } if(addD(f,61)<t){ f=addD(t,-61); toast("Showing the last 62 days of that range"); } S.heatFrom=f; S.heatTo=t; render(); loadHeat(); };
+  if(hmf) hmf.onchange=hmGo; if(hmt) hmt.onchange=hmGo;
   m.querySelectorAll("[data-hall]").forEach(x=>x.onclick=()=>{ S.heatAll=x.dataset.hall==="1"; render(); });
   if(S.view==="todo") bindTodo();
   if(S.view==="store"){ bindStorePage(); if(!S.sp||S.sp.wz!==S.spWz) loadStorePage(); }
@@ -1611,6 +1642,7 @@ function bindView(){
     xf.querySelectorAll("[data-xr]").forEach(b=>b.onclick=()=>{ readExp(); const last=S.boot.days[0]?S.boot.days[0].date:ymd(new Date()); S.exp.to=last;
       S.exp.from=b.dataset.xr==="mtd"?last.slice(0,8)+"01":addD(last,-Number(b.dataset.xr)); render(); }); }
   m.querySelectorAll("[data-dirby]").forEach(x=>x.onclick=()=>{ S.dirBy=x.dataset.dirby; render(); });
+  m.querySelectorAll("[data-ssort]").forEach(x=>x.onclick=()=>{ S.storeSort=x.dataset.ssort; render(); });
   m.querySelectorAll("[data-edst]").forEach(x=>x.onclick=ev=>{ ev.stopPropagation(); dirEditStore(x.dataset.edst); });
   m.querySelectorAll("[data-eddm]").forEach(x=>x.onclick=ev=>{ ev.stopPropagation(); dirEditDm(x.dataset.eddm); });
   if(S.view==="reports") bindReports(m);

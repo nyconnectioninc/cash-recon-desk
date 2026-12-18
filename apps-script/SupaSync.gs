@@ -30,7 +30,7 @@ var SUPA_TABS = [
     ['Store Manager', 'sm', 't'], ['SM Email', 'sm_email', 't'], ['Brinks Store ID', 'brinks_store_id', 't'],
     ['Brinks Location Name', 'brinks_location', 't'], ['WZ Match', 'wz_match', 't'], ['RQ Code', 'rq_code', 't'],
     ['Pickup Days', 'pickup_days', 't'], ['Safe Limit', 'safe_limit', 'n'], ['Deposits At', 'deposits_at', 't'],
-    ['SM Phone', 'sm_phone', 't'], ['DM Phone', 'dm_phone', 't']] },
+    ['SM Phone', 'sm_phone', 't'], ['DM Phone', 'dm_phone', 't'], ['Paused Until', 'paused_until', 'd']] },
   { tab: 'Daily_Log', table: 'daily_log', key: ['date', 'wz'], mode: 'window', dateCol: 'date', cols: [
     ['Date', 'date', 'd'], ['WZ #', 'wz', 't'], ['Store', 'store', 't'], ['Company', 'company', 't'], ['DM', 'dm', 't'],
     ['RQ Deposit', 'rq', 'n'], ['Brinks Declared', 'brinks', 'n'], ['Difference', 'diff', 'n'], ['Status', 'status', 't'],
@@ -57,6 +57,8 @@ var SUPA_TABS = [
   { tab: 'Deposit_Allocations', table: 'deposit_allocations', key: ['id', 'covers_date'], mode: 'small', cols: [
     ['ID', 'id', 't'], ['WZ #', 'wz', 't'], ['Kind', 'kind', 't'], ['Deposit Date', 'deposit_date', 'd'], ['Covers Date', 'covers_date', 'd'],
     ['Amount', 'amount', 'n'], ['Reason', 'reason', 't'], ['Logged By', 'logged_by', 't'], ['Logged At', 'logged_at', 'ts'], ['Status', 'status', 't']] },
+  { tab: 'Store_Day_Locks', table: 'store_day_locks', key: ['date', 'wz'], mode: 'small', cols: [
+    ['Date', 'date', 'd'], ['WZ', 'wz', 't'], ['Closed By', 'closed_by', 't'], ['Closed At', 'closed_at', 'ts']] },
   { tab: 'Day_Locks', table: 'day_locks', key: ['date'], mode: 'small', cols: [
     ['Date', 'date', 'd'], ['Closed By', 'closed_by', 't'], ['Closed At', 'closed_at', 'ts']] },
   { tab: 'Pending_Adjustments', table: 'pending_adjustments', key: ['id'], mode: 'small', cols: [

@@ -30,7 +30,7 @@ function deskSaveAdjDb_(me, b, approved, conf) {
   if (adj !== '' && (isNaN(adj) || Math.abs(adj) > 100000)) return { ok: false, error: 'bad_amount' };
   var reason = String(b.reason || '').trim().slice(0, 200), note = String(b.note || '').trim().slice(0, 1000);
   if (adj !== '' && adj !== 0 && !reason) return { ok: false, error: 'reason_required' };
-  if (desk2Locks_()[date]) return { ok: false, error: 'day_locked' };
+  if (deskLockedFor_(date, wz)) return { ok: false, error: 'day_locked' };
 
   var q = 'daily_log?date=eq.' + date + '&wz=eq.' + encodeURIComponent(wz);
   var got = supaReq_(conf, 'get', q + '&select=*');
@@ -132,6 +132,12 @@ function sheetOutboxFlush_() {
           var ps = ss_().getSheetByName(ADJ_RULES.PENDING), pv = ps ? ps.getDataRange().getValues() : [], hit = false;
           for (var q = 1; q < pv.length; q++) if (String(pv[q][0]) === it.payload.id) { ps.getRange(q + 1, 10, 1, 3).setValues([[it.payload.status, it.payload.by, new Date(it.payload.at)]]); hit = true; }
           if (!hit) throw new Error('request ' + it.key + ' not in Pending_Adjustments');
+        } else if (it.kind === 'slock_add' || it.kind === 'slock_del') {
+          var sl = desk2Tab_(DESK_SLOCK_TAB_, DESK_SLOCK_H_), sv = sl.getDataRange().getValues(), shere = false;
+          for (var y = sv.length - 1; y >= 1; y--) if (normDate_(sv[y][0]) === it.payload.date && String(sv[y][1]) === it.payload.wz) {
+            if (it.kind === 'slock_del') sl.deleteRow(y + 1); else shere = true;
+          }
+          if (it.kind === 'slock_add' && !shere) sl.appendRow([it.payload.date, it.payload.wz, it.payload.by, new Date(it.payload.at)]);
         } else if (it.kind === 'lock_add' || it.kind === 'lock_del') {
           var lk = desk2Tab_(DESK2.LOCKS, DESK2.LOCK_H), lv = lk.getDataRange().getValues(), there = false;
           for (var z = lv.length - 1; z >= 1; z--) if (normDate_(lv[z][0]) === it.payload.date) {
@@ -192,13 +198,14 @@ function sheetOutboxKick_() {
 /** Rows with edits still waiting for the Sheet, by table — the Sheet→DB sync must not overwrite or delete them.
  *  { daily_log: {'date|wz':1}, deposit_allocations: {id:1}, pending_adjustments: {id:1} } */
 function sheetOutboxPendingKeys_(conf) {
-  var out = { daily_log: {}, deposit_allocations: {}, pending_adjustments: {}, day_locks: {}, stores: {}, users: {}, settings: {}, access_requests: {} };
+  var out = { daily_log: {}, deposit_allocations: {}, pending_adjustments: {}, day_locks: {}, stores: {}, users: {}, settings: {}, access_requests: {}, store_day_locks: {} };
   try {
     (supaReq_(conf, 'get', 'sheet_outbox?done_at=is.null&select=kind,key&limit=5000') || []).forEach(function (r) {
       if (r.kind === 'log_user' || r.kind === 'log_set') out.daily_log[r.key] = 1;
       else if (r.kind === 'alloc_add' || r.kind === 'alloc_undo') out.deposit_allocations[String(r.key).split('|')[0]] = 1;
       else if (r.kind === 'pending_status') out.pending_adjustments[r.key] = 1;
       else if (r.kind === 'lock_add' || r.kind === 'lock_del') out.day_locks[r.key] = 1;
+      else if (r.kind === 'slock_add' || r.kind === 'slock_del') out.store_day_locks[r.key] = 1;
       else if (r.kind === 'store_set') out.stores[r.key] = 1;
       else if (r.kind === 'user_set') out.users[r.key] = 1;
       else if (r.kind === 'cfg_set') out.settings[r.key] = 1;
@@ -213,6 +220,7 @@ function sheetOutboxRowKey_(table, r) {
   if (table === 'daily_log') return r.date + '|' + r.wz;
   if (table === 'deposit_allocations' || table === 'pending_adjustments') return String(r.id);
   if (table === 'day_locks') return String(r.date);
+  if (table === 'store_day_locks') return String(r.date) + '|' + String(r.wz);
   if (table === 'stores') return String(r.wz);
   if (table === 'users') return String(r.email || '').toLowerCase();
   if (table === 'settings') return String(r.key);
@@ -291,8 +299,7 @@ function desk2AllocateDb_(me, b, conf) {
   if (!days.length) return { ok: false, error: 'pick_days' };
   if (kind === 'combo' && !reason) return { ok: false, error: 'reason_required' };
   if (!deskScope_(me).allowed[wz]) return { ok: false, error: 'not_allowed' };
-  var locks = desk2Locks_();
-  if (locks[dep] || days.some(function (d) { return locks[d]; })) return { ok: false, error: 'day_locked' };
+  if (deskLockedFor_(dep, wz) || days.some(function (d) { return deskLockedFor_(d, wz); })) return { ok: false, error: 'day_locked' };
 
   var rows = deskDbLogRows_(conf, wz, days.concat([dep]));
   if (!rows[dep]) throw new Error('deposit day not in database');              // → Sheet path
@@ -347,8 +354,7 @@ function desk2UndoAllocDb_(me, id, conf) {
     if (readTab_(DESK2.ALLOC).some(function (r) { return String(r[0]) === id && String(r[9]) !== 'Undone'; })) throw new Error('allocation not in database yet');
     return { ok: false, error: 'not_found' };
   }
-  var locks = desk2Locks_();
-  if (items.some(function (x) { return locks[x.covers_date]; })) return { ok: false, error: 'day_locked' };
+  if (items.some(function (x) { return deskLockedFor_(x.covers_date, x.wz); })) return { ok: false, error: 'day_locked' };
   var wz = String(items[0].wz), tol = Number(getCfg_().TOLERANCE) || 5, now = new Date().toISOString();
   var rows = deskDbLogRows_(conf, wz, items.map(function (x) { return x.covers_date; }));
   var changes = items.filter(function (x) { return rows[x.covers_date]; }).map(function (x) {
@@ -692,4 +698,72 @@ function desk2Decide_(me, b) {
     } catch (e) { console.log('DB decide request failed, using Sheet: ' + e.message); }
   }
   return deskViaSheet_(function () { return desk2DecideSheet_(me, b); });
+}
+
+/* ================= Store-by-store day close, full-history store status ================= */
+
+var DESK_SLOCK_TAB_ = 'Store_Day_Locks', DESK_SLOCK_H_ = ['Date', 'WZ', 'Closed By', 'Closed At'], DESK_SLOCKS_MEMO_ = null;
+
+/** { 'date|wz': {by, at} } — single store-days that were closed (on top of whole-day closes in Day_Locks). */
+function desk2StoreLocks_() {
+  if (DESK_SLOCKS_MEMO_) return DESK_SLOCKS_MEMO_;
+  var out = {}, rows;
+  try { rows = deskReadFast_(DESK_SLOCK_TAB_); } catch (e) { rows = []; }
+  rows.forEach(function (r) { if (r[0] && r[1]) out[normDate_(r[0]) + '|' + String(r[1])] = { by: String(r[2] || ''), at: r[3] instanceof Date ? r[3].getTime() : (r[3] ? new Date(r[3]).getTime() : null) }; });
+  DESK_SLOCKS_MEMO_ = out;
+  return out;
+}
+
+/** Locked for edits if the whole day is closed or that store's day is. */
+function deskLockedFor_(date, wz) { return !!(desk2Locks_()[date] || (wz && desk2StoreLocks_()[date + '|' + wz])); }
+
+function desk2StoreLock_(me, date, wz, lockIt) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !wz) return { ok: false, error: 'bad_date' };
+  if (lockIt && !me.canEdit) return { ok: false, error: 'read_only' };
+  if (!lockIt && !(me.isAdmin || me.canReopen)) return { ok: false, error: 'admin_only' };
+  if (!deskScope_(me).allowed[wz]) return { ok: false, error: 'not_allowed' };
+  if (!lockIt && desk2Locks_()[date]) return { ok: false, error: 'day_locked' };   // the whole day is closed: reopen the day first
+  var src = deskSrc_(), now = new Date().toISOString();
+  var act = [now, me.name + ' <' + me.email + '>', date, wz, '', lockIt ? 'Closed store-day' : 'Reopened store-day', ''];
+  if (src.db) {
+    try {
+      var changed;
+      if (lockIt) changed = supaReq_(src.conf, 'post', 'store_day_locks?on_conflict=date,wz', [{ date: date, wz: wz, closed_by: me.name, closed_at: now, synced_at: now }],
+        { Prefer: 'resolution=ignore-duplicates,return=representation' });
+      else changed = supaReq_(src.conf, 'delete', 'store_day_locks?date=eq.' + date + '&wz=eq.' + encodeURIComponent(wz), undefined, { Prefer: 'return=representation' });
+      DESK_SLOCKS_MEMO_ = null;
+      if (changed && changed.length) {
+        supaReq_(src.conf, 'post', 'sheet_outbox', [{ kind: lockIt ? 'slock_add' : 'slock_del', key: date + '|' + wz,
+          payload: { date: date, wz: wz, by: me.name, at: now, activity: act } }], { Prefer: 'return=minimal' });
+        sheetOutboxKick_();
+      }
+      return { ok: true, storeLocks: desk2StoreLocks_() };
+    } catch (e) { console.log('DB store lock failed, using Sheet: ' + e.message); }
+  }
+  return deskViaSheet_(function () {
+    var sh = desk2Tab_(DESK_SLOCK_TAB_, DESK_SLOCK_H_), v = sh.getDataRange().getValues(), there = false;
+    for (var i = v.length - 1; i >= 1; i--) if (normDate_(v[i][0]) === date && String(v[i][1]) === wz) { if (lockIt) there = true; else sh.deleteRow(i + 1); }
+    if (lockIt && !there) sh.appendRow([date, wz, me.name, new Date()]);
+    deskLog_(me, date, wz, '', act[5], '');
+    DESK_SLOCKS_MEMO_ = null;
+    return { ok: true, storeLocks: desk2StoreLocks_() };
+  });
+}
+
+/** Every store's whole history: open (unreconciled) days, open $, oldest open day, last day on record. */
+function desk2StoreHealth_(me) {
+  var sc = deskScope_(me), out = {};
+  deskLogRows_().map(deskRow_).forEach(function (r) {
+    if (!sc.allowed[r.wz]) return;
+    var o = out[r.wz] = out[r.wz] || { wz: r.wz, open: 0, openAmt: 0, oldest: '', newest: '', first: '', last: '', days: 0 };
+    if (r.status === 'NO ACTIVITY' || r.status === 'NO SAFE') return;
+    o.days++;
+    if (!o.first || r.date < o.first) o.first = r.date;
+    if (!o.last || r.date > o.last) o.last = r.date;
+    if (!deskIsOpen_(r)) return;
+    o.open++; o.openAmt = round2_(o.openAmt + Math.abs(r.finalDiff));
+    if (!o.oldest || r.date < o.oldest) o.oldest = r.date;
+    if (!o.newest || r.date > o.newest) o.newest = r.date;
+  });
+  return { ok: true, stores: out, asOf: Date.now() };
 }

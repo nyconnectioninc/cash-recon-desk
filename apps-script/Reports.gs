@@ -65,7 +65,7 @@ function repEnc_(v) { return encodeURIComponent(v); }
 function repLogRange_(src, sc, from, to) {
   if (!src.db) return deskLogRows_().map(deskRow_).filter(function (r) { return sc.allowed[r.wz] && r.date >= from && r.date <= to; });
   return repSupaAll_(src.conf, 'daily_log?select=date,wz,store,company,dm,rq,brinks,diff,status,manual_adj,adj_reason,note,final_diff,final_status' +
-    '&date=gte.' + from + '&date=lte.' + to + '&order=date,wz').filter(function (r) { return sc.allowed[r.wz]; }).map(function (r) {
+    '&date=gte.' + from + '&date=lte.' + to + '&order=date,wz').filter(function (r) { var p = (sc.map.byWZ[r.wz] || {}).pausedUntil; return sc.allowed[r.wz] && !(p && String(r.date) < p); }).map(function (r) {
     var diff = Number(r.diff) || 0;
     return { date: String(r.date), wz: String(r.wz), store: String(r.store || ''), company: String(r.company || ''), dm: String(r.dm || ''),
       rq: Number(r.rq) || 0, brinks: Number(r.brinks) || 0, diff: diff, status: String(r.status || ''),

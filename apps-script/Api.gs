@@ -174,7 +174,10 @@ function deskScope_(me) {
 }
 
 /* ---------- data ---------- */
-function deskLogRows_(filter) { return deskReadFast_(TABS.LOG, filter); }
+function deskLogRows_(filter) {
+  var rows = deskReadFast_(TABS.LOG, filter), m = loadStoreMap_().byWZ;
+  return rows.filter(function (r) { var s = m[String(r[1])]; return !(s && s.pausedUntil && normDate_(r[0]) < s.pausedUntil); });   // paused stores
+}
 function deskRow_(r) {
   return { date: normDate_(r[0]), wz: String(r[1]), store: String(r[2]), company: String(r[3]), dm: String(r[4]),
     rq: Number(r[5]) || 0, brinks: Number(r[6]) || 0, diff: Number(r[7]) || 0, status: String(r[8]), bags: Number(r[9]) || 0,
@@ -207,13 +210,13 @@ function deskBootstrap_(me) {
   var carry = rows.filter(function (r) { return r.date < latest && r.date >= addDays_(latest, -30) && deskIsOpen_(r); })
     .sort(function (a, b) { return a.date < b.date ? 1 : -1; });
   var stores = Object.keys(sc.allowed).filter(function (w) { return sc.map.byWZ[w]; }).map(function (w) {
-    var s = sc.map.byWZ[w]; return { wz: w, name: String(s.name), company: String(s.company || ''), dm: s.dm, active: s.active };
+    var s = sc.map.byWZ[w]; return { wz: w, name: String(s.name), company: String(s.company || ''), dm: s.dm, active: s.active, pausedUntil: s.pausedUntil || '' };
   }).sort(function (a, b) { return a.name < b.name ? -1 : 1; });
   var cfg = getCfg_(), run = deskLastRun_();
   var pending = 0;
   if (me.isAdmin) deskReadFast_(DESK2.REQ).forEach(function (r) { if (String(r[6]) === 'Pending') pending++; });
   return { ok: true, me: me, days: days, carry: carry, stores: stores, tolerance: Number(cfg.TOLERANCE) || 5,
-    safeLimit: Number(cfg.SAFE_LIMIT) || 5000, locks: desk2Locks_(), pendingRequests: pending, pendingAdj: me.canApprove ? deskPending_().length : 0, testMode: isTest_(cfg), lastRun: run ? { at: run[0] instanceof Date ? run[0].getTime() : null, msg: String(run[1]).slice(0, 160) } : null };
+    safeLimit: Number(cfg.SAFE_LIMIT) || 5000, locks: desk2Locks_(), storeLocks: desk2StoreLocks_(), pendingRequests: pending, pendingAdj: me.canApprove ? deskPending_().length : 0, testMode: isTest_(cfg), lastRun: run ? { at: run[0] instanceof Date ? run[0].getTime() : null, msg: String(run[1]).slice(0, 160) } : null };
 }
 
 function deskDay_(me, date) {
@@ -231,7 +234,7 @@ function deskDay_(me, date) {
     (cash[w] = cash[w] || []).push({ tx: String(r[3]), by: String(r[5]), amount: Number(r[6]) || 0 });
   });
   var pend = me.canEdit ? deskPending_(date).filter(function (p) { return sc.allowed[p.wz]; }) : [];
-  return { ok: true, date: date, rows: rows, bags: bags, cash: cash, allocs: allocs, pending: pend, locked: desk2Locks_()[date] || null };
+  return { ok: true, date: date, rows: rows, bags: bags, cash: cash, allocs: allocs, pending: pend, locked: desk2Locks_()[date] || null, storeLocks: desk2StoreLocks_() };
 }
 
 function deskStore_(me, wz, days) {
@@ -268,7 +271,7 @@ function deskSaveAdjSheet_(me, b, approved) {   // Sheet-first path; deskSaveAdj
   if (adj !== '' && (isNaN(adj) || Math.abs(adj) > 100000)) return { ok: false, error: 'bad_amount' };
   var reason = String(b.reason || '').trim().slice(0, 200), note = String(b.note || '').trim().slice(0, 1000);
   if (adj !== '' && adj !== 0 && !reason) return { ok: false, error: 'reason_required' };
-  if (desk2Locks_()[date]) return { ok: false, error: 'day_locked' };
+  if (deskLockedFor_(date, wz)) return { ok: false, error: 'day_locked' };
   var lock = deskLock_(); if (!lock) return { ok: false, error: 'busy' };
   try {
     var sh = sheet_(TABS.LOG, LOG_HEADERS), v = sh.getDataRange().getValues();

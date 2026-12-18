@@ -115,7 +115,7 @@ function deskReadFast_(tab, filter) {
   var def = SUPA_TABS.filter(function (d) { return d.tab === tab; })[0];
   if (!def) return readTab_(tab);
   var order = { daily_log: 'date,wz', brinks_raw: 'report_date,created_at,row_key', rq_raw: 'business_date,row_key',
-    brinks_pickups: 'ingested,picked_at,row_key', access_requests: 'requested,row_key' }[def.table] || (def.key === 'hash' ? 'row_key' : def.key.join(','));
+    brinks_pickups: 'ingested,picked_at,row_key', access_requests: 'requested,row_key', store_day_locks: 'date,wz' }[def.table] || (def.key === 'hash' ? 'row_key' : def.key.join(','));
   var path = def.table + '?select=' + def.cols.map(function (c) { return c[1]; }).join(',') + '&order=' + order + (filter ? '&' + filter : '');
   try {
     return deskSupaAll_(src.conf, path).map(function (o) {
