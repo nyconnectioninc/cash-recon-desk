@@ -46,7 +46,10 @@ function deskSetup() {
 /* ---------- HTTP ---------- */
 function doGet() { return deskJson_({ ok: true, app: DESK.NAME }); }
 
+// Speed / data-source readout at the bottom of the dashboard: only these accounts get it.
+var DESK_DIAG_EMAILS_ = ['jon.sanchez@nyconnectionli.com', 'jonsanchez0009@gmail.com'], DESK_DIAG_ = false, DESK_T0_ = 0;
 function doPost(e) {
+  DESK_T0_ = Date.now(); DESK_DIAG_ = false;
   DESK_REQ_ = true;   // dashboard request: Users / Store Map / Config come from a 2-min cache (FastRead.gs)
   var b = {};
   try { b = JSON.parse((e && e.postData && e.postData.contents) || '{}'); } catch (err) { return deskJson_({ ok: false, error: 'bad_request' }); }
@@ -56,6 +59,7 @@ function doPost(e) {
     if (b.action === 'requestAccess') return deskJson_(desk2RequestAccess_(b));
     var me = deskAuth_(b.token);
     if (!me) return deskJson_({ ok: false, error: 'signed_out' });
+    DESK_DIAG_ = DESK_DIAG_EMAILS_.indexOf(me.email) >= 0;
     deskMarkWrite_(b.action);
     switch (b.action) {
       case 'bootstrap': return deskJson_(deskBootstrap_(me));
@@ -73,7 +77,12 @@ function doPost(e) {
     return deskJson_({ ok: false, error: 'server_error', message: String(err && err.message || err) });
   }
 }
-function deskJson_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+function deskJson_(o) {
+  if (DESK_DIAG_ && o && typeof o === 'object') {
+    var src = typeof DESK_SRC_CACHE_ !== 'undefined' ? DESK_SRC_CACHE_ : null;
+    o._diag = { src: src ? (src.db ? 'db' : 'sheet') : 'none', why: src && src.why || '', ms: Date.now() - DESK_T0_ };
+  }
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 
 /* ---------- auth ---------- */
 function deskEmail_(e) { return String(e || '').trim().toLowerCase(); }

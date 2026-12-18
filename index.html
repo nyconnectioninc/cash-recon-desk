@@ -136,13 +136,16 @@ h3{font-size:15px;margin:0;font-weight:650}
 .group-h span{font-size:13px;color:var(--muted)}
 
 /* Sheet */
-.scrim{position:fixed;inset:0;background:rgba(0,0,0,.32);z-index:40;opacity:0;pointer-events:none;transition:opacity .2s}
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.32);z-index:40;opacity:0;pointer-events:none;transition:opacity .38s cubic-bezier(.32,.72,0,1);will-change:opacity}
 .scrim.on{opacity:1;pointer-events:auto}
 .sheet{position:fixed;top:0;right:0;bottom:0;width:min(480px,100%);z-index:50;background:var(--bg);box-shadow:var(--shadow);
-  transform:translateX(105%);transition:transform .28s cubic-bezier(.2,.8,.2,1);display:flex;flex-direction:column}
-.sheet.on{transform:none}
+  transform:translate3d(105%,0,0);transition:transform .42s cubic-bezier(.32,.72,0,1),visibility 0s linear .42s;visibility:hidden;display:flex;flex-direction:column;
+  will-change:transform;backface-visibility:hidden;-webkit-backface-visibility:hidden;contain:layout paint}
+.sheet.on{transform:translate3d(0,0,0);visibility:visible;transition:transform .42s cubic-bezier(.32,.72,0,1),visibility 0s}
+.sheet.drag{transition:none}
+body.sh-lock{overflow:hidden}
 .sh-head{display:flex;justify-content:space-between;align-items:center;padding:14px 16px 6px;gap:8px}
-.sh-body{overflow:auto;padding:4px 16px 28px;display:flex;flex-direction:column;gap:16px}
+.sh-body{overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:4px 16px 28px;display:flex;flex-direction:column;gap:16px}
 .sh-body>*{flex-shrink:0}
 .kv{background:var(--surface);border-radius:var(--r-lg);overflow:hidden}
 .kv-row{display:grid;grid-template-columns:110px minmax(0,1fr);gap:10px;padding:9px 12px;position:relative;align-items:start}
@@ -198,7 +201,9 @@ h3{font-size:15px;margin:0;font-weight:650}
   .tr .c-diff{grid-row:2;grid-column:2;font-size:13px}
   .tr .cell-st{grid-row:1;grid-column:2}
   .tr .st{grid-row:1/3}
-  .sheet{top:auto;left:0;width:100%;height:92%;border-radius:14px 14px 0 0;transform:translateY(105%)}
+  .sheet{top:auto;left:0;width:100%;height:92%;border-radius:14px 14px 0 0;transform:translate3d(0,105%,0)}
+  .sheet::before{content:"";position:absolute;top:6px;left:50%;width:36px;height:5px;margin-left:-18px;border-radius:3px;background:var(--faint);opacity:.6;pointer-events:none}
+  .sheet .mgrab{visibility:hidden}
   .pick{max-width:150px}
 }
 /* v2 */
@@ -362,6 +367,16 @@ h3{font-size:15px;margin:0;font-weight:650}
 .fix.ok{background:color-mix(in srgb,var(--green) 10%,var(--surface));border-color:color-mix(in srgb,var(--green) 30%,transparent)}
 .backlink{border:0;background:none;color:var(--accent);font:inherit;font-weight:600;font-size:14px;cursor:pointer;padding:6px 0;align-self:flex-start}
 @media (prefers-reduced-motion:reduce){.sheet,.scrim,.toast{transition:none}}
+/* Speed readout (admin's own view only — the server sends it only to that account) */
+.diag{position:fixed;left:10px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:58;font:600 11px/1.2 -apple-system,system-ui,sans-serif;color:var(--muted);
+  background:var(--surface);border:1px solid var(--sep);box-shadow:var(--shadow);border-radius:999px;padding:5px 10px;display:flex;align-items:center;gap:6px;max-width:calc(100vw - 20px);cursor:pointer;opacity:.92}
+.diag .dot{width:8px;height:8px;border-radius:50%;background:var(--faint);flex:none}
+.diag.db .dot{background:var(--green)} .diag.sheet .dot{background:var(--orange)} .diag.cache .dot{background:var(--accent)} .diag.busy .dot{animation:dpulse 1s ease-in-out infinite}
+@keyframes dpulse{50%{opacity:.25}}
+.diag-log{position:fixed;left:10px;bottom:calc(44px + env(safe-area-inset-bottom));z-index:58;background:var(--surface);border:1px solid var(--sep);box-shadow:var(--shadow);border-radius:12px;
+  padding:8px 10px;font:500 11.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fg);max-width:calc(100vw - 20px);display:none}
+.diag-log.on{display:block}
+.diag-log .k{color:var(--muted)}
 </style>
 </head>
 <body>
@@ -433,6 +448,30 @@ function toast(m){ const t=$("toast"); t.textContent=m; t.classList.add("on"); c
 /* ---------- API ---------- */
 async function api(action,payload){
   if(!/^https:\/\/script\.google\.com\//.test(API_URL)) return {ok:false,error:"not_configured"};
+  const t0=performance.now(); diagBusy(1);
+  try{ const j=await apiRaw(action,payload); if(j&&j._diag) diagNote(action,j._diag.src,performance.now()-t0,j._diag.ms,j._diag.why); return j; }
+  finally{ diagBusy(-1); }
+}
+/* ---------- speed / data-source readout (only shown when the server sends _diag) ---------- */
+const DIAG={on:false,busy:0,log:[]};
+const DIAG_NAME={db:"Supabase",sheet:"Google Sheet",none:"Server",cache:"On-device cache"};
+function diagBusy(n){ DIAG.busy=Math.max(0,DIAG.busy+n); const d=$("diag"); if(d) d.classList.toggle("busy",DIAG.busy>0); }
+function diagNote(action,src,total,server,why){
+  if(src!=="cache") DIAG.on=true; if(!DIAG.on) return;
+  DIAG.log.unshift({action,src,total:Math.round(total||0),server:Math.round(server||0),why:why||"",at:new Date()}); DIAG.log.length=Math.min(DIAG.log.length,10);
+  let d=$("diag");
+  if(!d){ d=document.createElement("button"); d.id="diag"; d.className="diag"; d.setAttribute("aria-label","Data source and speed");
+    const l=document.createElement("div"); l.id="diag-log"; l.className="diag-log"; document.body.append(d,l);
+    d.onclick=()=>{ l.classList.toggle("on"); diagLog(); }; }
+  const x=DIAG.log[0], s=v=>(v/1000).toFixed(2)+"s";
+  d.className="diag "+x.src+(DIAG.busy>0?" busy":"");
+  d.innerHTML=`<span class="dot"></span><span>${DIAG_NAME[x.src]||x.src} · ${esc(x.action)} · ${x.src==="cache"?"instant":s(x.total)+(x.server?` <span style="opacity:.65">(server ${s(x.server)}, network ${s(Math.max(0,x.total-x.server))})</span>`:"")}</span>`;
+  diagLog();
+}
+function diagLog(){ const l=$("diag-log"); if(!l||!l.classList.contains("on")) return; const s=v=>(v/1000).toFixed(2)+"s";
+  l.innerHTML=DIAG.log.map(x=>`<div><span class="k">${x.at.toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit",second:"2-digit"})}</span> ${esc(x.action)} · <b>${DIAG_NAME[x.src]||x.src}</b> · ${x.src==="cache"?"instant":s(x.total)+" (server "+s(x.server)+")"}${x.why?` <span class="k">— ${esc(x.why)}</span>`:""}</div>`).join("")+
+  `<div class="k" style="margin-top:4px;font-family:-apple-system,system-ui,sans-serif">Green = Supabase · Orange = Sheet fallback · Blue = on-device cache. Network = Google's web-app overhead.</div>`; }
+async function apiRaw(action,payload){
   const waits=[2000,5000,10000,15000,20000];   // "busy" = the recon engine is writing for a few seconds: retry, keep the user's input
   for(let k=0;;k++){
     let j;
@@ -551,6 +590,7 @@ async function loadDay(d,force){
   if(!d) return; S.date=d;
   setTimeout(()=>prefetchAround(d),400);
   const stale=!!S.staleDays[d];
+  if(S.days[d]&&!force&&!stale) diagNote("day "+d.slice(5),"cache",0,0);
   if(!S.days[d]||force||stale){
     if(!S.days[d]) render(); else if(stale) render();
     updating(true); const r=await api("day",{date:d}); updating(false);
@@ -612,8 +652,9 @@ function openMenu(){ menuMode=true;
       ${b&&b.lastRun&&b.lastRun.at?`<p class="mfoot">Last engine run ${new Date(b.lastRun.at).toLocaleString("en-US",{month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit"})}${b.testMode?" · Test mode on":""}</p>`:""}
     </div></div>`);
   const sh=$("sheet");
-  sh.querySelectorAll("[data-mgo]").forEach(x=>x.onclick=()=>{ closeSheet(); go(x.dataset.mgo); });
-  sh.querySelectorAll("[data-mday]").forEach(x=>x.onclick=()=>{ closeSheet(); S.view="day"; window.scrollTo(0,0); loadDay(x.dataset.mday); });
+  const after=f=>{ closeSheet(); requestAnimationFrame(()=>requestAnimationFrame(f)); };   // start the slide-down first, then re-render
+  sh.querySelectorAll("[data-mgo]").forEach(x=>x.onclick=()=>after(()=>go(x.dataset.mgo)));
+  sh.querySelectorAll("[data-mday]").forEach(x=>x.onclick=()=>after(()=>{ S.view="day"; window.scrollTo(0,0); loadDay(x.dataset.mday); }));
   $("m-out").onclick=()=>{ closeSheet(); signOut(); };
 }
 function go(v){ S.view=v; render(); window.scrollTo(0,0);
@@ -971,8 +1012,24 @@ let menuMode=false;
 const wide=()=>window.matchMedia("(min-width:1000px)").matches;
 const inPane=()=>!menuMode&&S.view==="todo"&&wide()&&!!$("pane");
 function sheetEl(){ return inPane()?$("pane"):$("sheet"); }
-function openSheet(html){ if(inPane()){ const p=$("pane"); p.innerHTML=html; return; } menuMode=false; const s=$("sheet"); s.innerHTML=html; s.classList.add("on"); $("scrim").classList.add("on"); s.querySelectorAll("[data-close]").forEach(x=>x.onclick=closeSheet); }
-function closeSheet(){ menuMode=false; $("sheet").classList.remove("on"); $("scrim").classList.remove("on"); if(S.sel){ S.sel=null; document.querySelectorAll(".tr.sel").forEach(x=>x.classList.remove("sel")); } }
+function openSheet(html){ if(inPane()){ const p=$("pane"); p.innerHTML=html; return; } menuMode=false; const s=$("sheet"), was=s.classList.contains("on");
+  s.innerHTML=html; s.querySelectorAll("[data-close]").forEach(x=>x.onclick=closeSheet); bindSheetDrag(s);
+  if(was) return;                                   // already open: just swap the content, no second slide-in
+  s.style.transform=""; void s.offsetHeight;        // lay the new content out off-screen first…
+  requestAnimationFrame(()=>{ s.classList.add("on"); $("scrim").classList.add("on"); document.body.classList.add("sh-lock"); });   // …then slide on the next frame
+}
+/* Drag the sheet down by its top bar to close it (phone layout). */
+function bindSheetDrag(s){
+  if(s._drag) return; s._drag=1; let y0=null,dy=0,t0=0;
+  s.addEventListener("touchstart",e=>{ if(!matchMedia("(max-width: 860px)").matches) return; const body=s.querySelector(".sh-body");
+    const inHead=!body||!body.contains(e.target); if(!inHead&&body.scrollTop>0) return; y0=e.touches[0].clientY; dy=0; t0=Date.now(); s._fromBody=!inHead; },{passive:true});
+  s.addEventListener("touchmove",e=>{ if(y0===null) return; dy=e.touches[0].clientY-y0;
+    if(dy<=0){ if(s._fromBody){ y0=null; } s.classList.remove("drag"); s.style.transform=""; return; }
+    if(s._fromBody&&dy<8) return; s.classList.add("drag"); s.style.transform=`translate3d(0,${dy}px,0)`; $("scrim").style.opacity=String(Math.max(0,1-dy/400)); },{passive:true});
+  s.addEventListener("touchend",()=>{ if(y0===null) return; y0=null; const v=dy/Math.max(1,Date.now()-t0); s.classList.remove("drag"); $("scrim").style.opacity="";
+    if(dy>120||v>.6) closeSheet(); else s.style.transform=""; });
+}
+function closeSheet(){ menuMode=false; const s=$("sheet"); s.style.transform=""; s.classList.remove("on"); $("scrim").classList.remove("on"); document.body.classList.remove("sh-lock"); if(S.sel){ S.sel=null; document.querySelectorAll(".tr.sel").forEach(x=>x.classList.remove("sel")); } }
 $("scrim").onclick=closeSheet; document.addEventListener("keydown",e=>{ if(e.key==="Escape") closeSheet(); });
 
 async function rowSheet(date,wz){
