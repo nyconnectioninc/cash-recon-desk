@@ -371,7 +371,7 @@ body.sh-lock{overflow:hidden}
 .diag{position:fixed;left:10px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:58;font:600 11px/1.2 -apple-system,system-ui,sans-serif;color:var(--muted);
   background:var(--surface);border:1px solid var(--sep);box-shadow:var(--shadow);border-radius:999px;padding:5px 10px;display:flex;align-items:center;gap:6px;max-width:calc(100vw - 20px);cursor:pointer;opacity:.92}
 .diag .dot{width:8px;height:8px;border-radius:50%;background:var(--faint);flex:none}
-.diag.db .dot{background:var(--green)} .diag.sheet .dot{background:var(--orange)} .diag.cache .dot{background:var(--accent)} .diag.busy .dot{animation:dpulse 1s ease-in-out infinite}
+.diag.d-db .dot{background:var(--green)} .diag.d-sheet .dot{background:var(--orange)} .diag.d-cache .dot{background:var(--accent)} .diag.busy .dot{animation:dpulse 1s ease-in-out infinite}
 @keyframes dpulse{50%{opacity:.25}}
 .diag-log{position:fixed;left:10px;bottom:calc(44px + env(safe-area-inset-bottom));z-index:58;background:var(--surface);border:1px solid var(--sep);box-shadow:var(--shadow);border-radius:12px;
   padding:8px 10px;font:500 11.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fg);max-width:calc(100vw - 20px);display:none}
@@ -464,7 +464,7 @@ function diagNote(action,src,total,server,why){
     const l=document.createElement("div"); l.id="diag-log"; l.className="diag-log"; document.body.append(d,l);
     d.onclick=()=>{ l.classList.toggle("on"); diagLog(); }; }
   const x=DIAG.log[0], s=v=>(v/1000).toFixed(2)+"s";
-  d.className="diag "+x.src+(DIAG.busy>0?" busy":"");
+  d.className="diag d-"+x.src+(DIAG.busy>0?" busy":"");
   d.innerHTML=`<span class="dot"></span><span>${DIAG_NAME[x.src]||x.src} · ${esc(x.action)} · ${x.src==="cache"?"instant":s(x.total)+(x.server?` <span style="opacity:.65">(server ${s(x.server)}, network ${s(Math.max(0,x.total-x.server))})</span>`:"")}</span>`;
   diagLog();
 }
