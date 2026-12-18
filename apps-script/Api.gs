@@ -64,6 +64,7 @@ function doPost(e) {
     switch (b.action) {
       case 'bootstrap': return deskJson_(deskBootstrap_(me));
       case 'day':       return deskJson_(deskDay_(me, String(b.date || '')));
+      case 'days':      return deskJson_(deskDays_(me, b.dates));
       case 'store':     return deskJson_(deskStore_(me, String(b.wz || ''), Number(b.days) || 30));
       case 'saveAdj':   return deskJson_(deskSaveAdj_(me, b));
       case 'decideAdj': return deskJson_(deskDecideAdj_(me, b));
@@ -244,6 +245,35 @@ function deskDay_(me, date) {
   });
   var pend = me.canEdit ? deskPending_(date).filter(function (p) { return sc.allowed[p.wz]; }) : [];
   return { ok: true, date: date, rows: rows, bags: bags, cash: cash, allocs: allocs, pending: pend, locked: desk2Locks_()[date] || null, storeLocks: desk2StoreLocks_() };
+}
+
+/** Many days in one request (dashboard jumps / pre-load). dates: up to 62 'YYYY-MM-DD'. Same shape per day as deskDay_. */
+function deskDays_(me, dates) {
+  dates = (dates || []).map(String).filter(function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(d); })
+    .filter(function (d, i, a) { return a.indexOf(d) === i; }).slice(0, 62);
+  if (!dates.length) return { ok: false, error: 'bad_date' };
+  var sc = deskScope_(me), want = {}, out = {}, inList = 'in.(' + dates.join(',') + ')';
+  dates.forEach(function (d) { want[d] = 1; out[d] = { ok: true, date: d, rows: [], bags: {}, cash: {}, allocs: [], pending: [], locked: null }; });
+  deskLogRows_('date=' + inList).map(deskRow_).forEach(function (r) { if (want[r.date] && sc.allowed[r.wz]) out[r.date].rows.push(r); });
+  desk2Allocs_().forEach(function (a) {
+    if (!sc.allowed[a.wz]) return;
+    if (want[a.date]) out[a.date].allocs.push(a);
+    if (want[a.depDate] && a.depDate !== a.date) out[a.depDate].allocs.push(a);
+  });
+  deskReadFast_(TABS.BR, 'assigned_date=' + inList).forEach(function (b) {
+    var d = normDate_(b[12]), w = String(b[13] || ''); if (!want[d] || !sc.allowed[w]) return;
+    var bags = out[d].bags;
+    (bags[w] = bags[w] || []).push({ barcode: String(b[0]), created: b[2] instanceof Date ? b[2].getTime() : String(b[2]), by: String(b[5]),
+      status: String(b[6]), amount: Number(b[7]) || 0, storeId: String(b[3]), comments: b[10] instanceof Date ? normDate_(b[10]) : String(b[10] || ''), note: String(b[14] || '') });
+  });
+  deskReadFast_(TABS.RQ, 'business_date=' + inList).forEach(function (r) {
+    var d = normDate_(r[0]), w = String(r[1] || ''); if (!want[d] || !sc.allowed[w]) return;
+    var cash = out[d].cash;
+    (cash[w] = cash[w] || []).push({ tx: String(r[3]), by: String(r[5]), amount: Number(r[6]) || 0 });
+  });
+  if (me.canEdit) deskPending_().forEach(function (p) { if (want[p.date] && sc.allowed[p.wz]) out[p.date].pending.push(p); });
+  var locks = desk2Locks_(); dates.forEach(function (d) { out[d].locked = locks[d] || null; });
+  return { ok: true, days: out, storeLocks: desk2StoreLocks_() };
 }
 
 function deskStore_(me, wz, days) {

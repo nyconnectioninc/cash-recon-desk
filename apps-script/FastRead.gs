@@ -76,11 +76,14 @@ function deskSrc_() {
     else {
       var p = PropertiesService.getScriptProperties();
       var okStart = Number(p.getProperty('SUPA_OK_START') || 0), okEnd = Number(p.getProperty('SUPA_OK_END') || 0);
+      // Skip the Drive "did the Sheet change?" call (~0.3 s) when a request in the last 30 s already confirmed the database was current.
+      var hit = null; try { hit = CacheService.getScriptCache().get('DESK_SRC_OK'); } catch (eC) {}
+      if (hit && Number(hit) === okStart && Number(p.getProperty('DESK_LAST_WRITE') || 0) <= okStart) { DESK_SRC_CACHE_ = { db: true, conf: supaConf_(), asOf: okStart }; return DESK_SRC_CACHE_; }
       var lastWrite = Number(p.getProperty('DESK_LAST_WRITE') || 0);
       var sheetAt = DriveApp.getFileById(SHEET_ID).getLastUpdated().getTime();
       if (!okEnd || Date.now() - okEnd > 30 * 60 * 1000) { src = { db: false, why: 'database sync is behind' }; deskKickSync_(); }
       else if (Math.max(sheetAt, lastWrite) > okStart) { src = { db: false, why: 'the Sheet just changed; database catching up' }; deskKickSync_(); }
-      else src = { db: true, conf: supaConf_(), asOf: okStart };
+      else { src = { db: true, conf: supaConf_(), asOf: okStart }; try { CacheService.getScriptCache().put('DESK_SRC_OK', String(okStart), 30); } catch (eP) {} }
     }
   } catch (e) { src = { db: false, why: 'database unavailable' }; }
   DESK_SRC_CACHE_ = src;
